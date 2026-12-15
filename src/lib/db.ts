@@ -1,6 +1,7 @@
-import { supabase } from './supabase'
-import type { Project } from '../types'
-import { TAB_COLORS } from '../types'
+import { supabase, isSupabaseConfigured } from './supabase'
+import type { Project, TabColor, TabData } from '../types'
+import { TAB_COLORS, TAB_THINK } from '../types'
+import { migrateProject } from '../store'
 
 interface DbProject {
   id: string
@@ -21,26 +22,38 @@ interface DbTab {
 }
 
 function toProject(dbProject: DbProject, dbTabs: DbTab[]): Project {
-  const tabs = TAB_COLORS.map((color, i) => {
+  const maxIndex = dbTabs.reduce((max, t) => Math.max(max, t.tab_index), 2)
+  const tabCount = Math.max(3, maxIndex + 1)
+
+  const tabs: TabData[] = Array.from({ length: tabCount }, (_, i) => {
     const tab = dbTabs.find(t => t.tab_index === i)
+    const fallbackColor: TabColor = TAB_COLORS[i] || 'amber'
+    const color = (tab?.color === 'coral' || tab?.color === 'amber' || tab?.color === 'sage')
+      ? tab.color
+      : fallbackColor
+
     return {
       color,
       content: tab?.content || '',
-      hasContent: tab?.has_content || false,
+      hasContent: Boolean(tab?.has_content),
     }
   })
 
-  return {
+  const rawProject: Project = {
     id: dbProject.id,
     title: dbProject.title,
     tabs,
-    activeTab: dbProject.active_tab,
+    activeTab: dbProject.active_tab ?? 0,
     createdAt: new Date(dbProject.created_at).getTime(),
     updatedAt: new Date(dbProject.updated_at).getTime(),
   }
+
+  return migrateProject(rawProject)
 }
 
 export async function fetchProjects(userId: string): Promise<Project[]> {
+  if (!isSupabaseConfigured()) return []
+
   const { data: projects, error: projErr } = await supabase
     .from('projects')
     .select('*')
@@ -55,13 +68,26 @@ export async function fetchProjects(userId: string): Promise<Project[]> {
     .select('*')
     .in('project_id', projectIds)
 
-  return projects.map(p =>
-    toProject(p, (tabs || []).filter(t => t.project_id === p.id))
-  )
+  const allTabs = tabs || []
+
+  return projects.map(p => {
+    const projectTabs = allTabs.filter(t => t.project_id === p.id)
+    const needsMigration =
+      projectTabs.length > 3 ||
+      projectTabs.some(t => t.tab_index > 2) ||
+      projectTabs.find(t => t.tab_index === 0)?.color === 'coral'
+
+    const migrated = toProject(p, projectTabs)
+    if (needsMigration) {
+      upsertProject(userId, migrated).catch(() => {})
+    }
+    return migrated
+  })
 }
 
 export async function upsertProject(userId: string, project: Project): Promise<void> {
-  // Upsert the project row
+  if (!isSupabaseConfigured()) return
+
   await supabase.from('projects').upsert({
     id: project.id,
     user_id: userId,
@@ -71,26 +97,45 @@ export async function upsertProject(userId: string, project: Project): Promise<v
     updated_at: new Date(project.updatedAt).toISOString(),
   })
 
-  // Upsert all tabs
-  const tabRows = project.tabs.map((tab, i) => ({
-    project_id: project.id,
-    tab_index: i,
-    color: tab.color,
-    content: tab.content,
-    has_content: tab.hasContent,
-  }))
+  const tabRows = TAB_COLORS.map((color, i) => {
+    const tab = project.tabs[i]
+    const content = i === TAB_THINK
+      ? (project.thinkContent ?? tab?.content ?? '')
+      : (tab?.content ?? '')
+    const hasContent = i === TAB_THINK
+      ? Boolean(content.trim())
+      : Boolean(tab?.hasContent)
+
+    return {
+      project_id: project.id,
+      tab_index: i,
+      color: tab?.color || color,
+      content,
+      has_content: hasContent,
+    }
+  })
 
   await supabase.from('tabs').upsert(tabRows, {
     onConflict: 'project_id,tab_index',
   })
+
+  // Clean up any leftover 5-tab rows beyond index 2
+  await supabase
+    .from('tabs')
+    .delete()
+    .eq('project_id', project.id)
+    .gt('tab_index', 2)
 }
 
 export async function deleteProjectFromDb(projectId: string): Promise<void> {
+  if (!isSupabaseConfigured()) return
   // Tabs cascade-delete via FK
   await supabase.from('projects').delete().eq('id', projectId)
 }
 
 export async function migrateLocalProjects(userId: string, localProjects: Project[]): Promise<void> {
+  if (!isSupabaseConfigured()) return
+
   // Check if user already has projects in the DB
   const { count } = await supabase
     .from('projects')
@@ -100,9 +145,12 @@ export async function migrateLocalProjects(userId: string, localProjects: Projec
   // Only migrate if user has no existing projects
   if (count && count > 0) return
 
-  // Filter out the default "Welcome to Pensieve" project if it has no real edits
+  // Filter out empty untouched default notes
   const realProjects = localProjects.filter(p => {
     if (p.title === 'Welcome to Pensieve' && p.tabs.filter(t => t.hasContent).length <= 1) {
+      return false
+    }
+    if (p.title === 'Untitled' && p.tabs.every(t => !t.hasContent) && !p.thinkContent?.trim()) {
       return false
     }
     return true

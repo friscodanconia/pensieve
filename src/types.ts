@@ -1,5 +1,9 @@
 export type TabColor = 'coral' | 'amber' | 'sage'
 
+export const TAB_COLLECT = 0
+export const TAB_THINK = 1
+export const TAB_WRITE = 2
+
 export interface TabRole {
   color: TabColor
   label: string
@@ -38,6 +42,11 @@ export interface TabData {
   hasContent: boolean
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
+}
+
 export interface Project {
   id: string
   title: string
@@ -46,6 +55,10 @@ export interface Project {
   createdAt: number
   updatedAt: number
   mirrorContent?: string
+  thinkContent?: string
+  thinkLastUpdated?: string | null
+  thinkSourceHash?: string
+  chatHistory?: ChatMessage[]
 }
 
 export const TAB_COLORS: TabColor[] = ['amber', 'sage', 'coral']

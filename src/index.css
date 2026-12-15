@@ -196,16 +196,105 @@ html, body, #root {
   background: #aaa;
 }
 
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.link-input-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 120;
+  animation: fadeIn 0.15s ease;
+}
+
+.link-input-modal {
+  width: 380px;
+  max-width: calc(100vw - 32px);
+  background: var(--panel-bg);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.16);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: 'Inter', sans-serif;
+}
+
+.link-input-modal input {
+  width: 100%;
+  padding: 9px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 13px;
+  outline: none;
+}
+
+.link-input-modal input:focus {
+  border-color: var(--tab-coral);
+}
+
+.link-input-modal .actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+
+.link-input-modal button {
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid var(--border-color);
+  background: none;
+  color: var(--text-secondary);
+  font-family: 'Inter', sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.link-input-modal button.primary {
+  background: var(--text-primary);
+  border-color: var(--text-primary);
+  color: var(--bg-primary);
+}
+
+.link-input-modal button.danger {
+  margin-right: auto;
+  border-color: var(--tab-coral-light);
+  color: var(--tab-coral);
+}
+
+/* Focus Mode — dim peripheral chrome while keeping writing canvas crisp */
+.focus-chrome {
+  transition: opacity 0.25s ease;
+}
+
+.focus-mode .focus-chrome {
+  opacity: 0.12;
+}
+
+.focus-mode .focus-chrome:hover,
+.focus-mode .focus-chrome:focus-within {
+  opacity: 1;
+}
+
 /* Mobile */
 @media (max-width: 480px) {
   .tab-label {
-    font-size: 11px;
-    letter-spacing: -0.03em;
+    font-size: 12px;
+    letter-spacing: -0.02em;
   }
-}
 
-@media (max-width: 480px) {
   .link-input-modal {
-    width: calc(100vw - 48px) !important;
+    width: calc(100vw - 32px) !important;
   }
 }

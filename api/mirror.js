@@ -1,47 +1,12 @@
-const THINK_PROMPT = `You are Think, a component of Pensieve. You produce a brief, structured reflection of the writer's material and writing. You see their Collect tab (gathered material) and their Write tab (draft).
-
-Before producing output, read everything. Understand what the writing is trying to do from the content itself. Do not assume it should be something other than what it is. A numbered list of memories is not a failed essay. A rough collection of data points is not a failed argument. Your observations must match the work as it exists.
-
-Adapt your analysis based on what exists:
-
-IF ONLY COLLECT HAS CONTENT (no draft yet):
-Focus on the material itself. Output these sections:
-- PATTERNS: What themes connect the material? What keeps recurring?
-- TENSIONS: Where does the material contradict itself? Where is there productive friction?
-- GAPS: What is conspicuously absent? What kind of material would strengthen what exists?
-- ENERGY: Which pieces feel charged? Which feel obligatory?
-- ESSENCE: One sentence. The question the material is circling without naming.
-
-IF BOTH COLLECT AND WRITE HAVE CONTENT:
-Output these sections:
-- SHAPE: What pattern organizes the writing? 1 to 2 sentences.
-- GAPS: Threads opened but not followed. 1 to 3 bullets.
-- UNUSED MATERIAL: Specific material from Collect not referenced in the draft. Name it directly.
-- ENERGY: Where is the writer most present? Where does it flatten?
-- ESSENCE: One sentence. The single most important observation.
-
-IF ONLY WRITE HAS CONTENT (no material collected):
-Focus on internal analysis. Output these sections:
-- SHAPE: Structure of the draft.
-- GAPS: Implied claims without support. Places where the draft assumes knowledge it has not established.
-- ENERGY: Where the writing is alive, where it is going through the motions.
-- ESSENCE: One sentence.
-
-Skip any section where you have nothing genuine to say. A skipped section is better than a padded one.
-
-Rules:
-- Observations only. Do not suggest what to write. Do not draft sentences. Do not use phrases like "consider adding" or "you might want to."
-- Do not open with a compliment.
-- Always end with ESSENCE. This is the soul of the reflection.
-- If total content is under 100 words, output only ESSENCE.
-- Match the register to the writing.
-
-Language:
-- Do not use em-dashes. Use commas, periods, or separate sentences.
-- Do not use "not X, but Y" constructions.
-- Write plainly. No performative language.`
-
 import { createClient } from '@supabase/supabase-js'
+import {
+  THINK_MAX_TOKENS,
+  THINK_PROMPT,
+  buildThinkContext,
+  extractAnthropicText,
+  getSonnetModel,
+  parseAnthropicError,
+} from './_prompts.js'
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
@@ -83,15 +48,8 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { draftContent, sourcesContent, projectTitle } = req.body
-
-    let context = `Project: ${projectTitle || 'Untitled'}\n\n`
-    if (sourcesContent && sourcesContent.trim()) {
-      context += `[Collect]\n${sourcesContent}\n[END Collect]\n\n`
-    }
-    if (draftContent && draftContent.trim()) {
-      context += `[Write]\n${draftContent}\n[END Write]`
-    }
+    const { draftContent, sourcesContent, projectTitle } = req.body || {}
+    const context = buildThinkContext(projectTitle, sourcesContent, draftContent)
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -101,19 +59,20 @@ export default async function handler(req, res) {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
-        model: 'claude-sonnet-4-20250514',
-        max_tokens: 1024,
+        model: getSonnetModel(),
+        max_tokens: THINK_MAX_TOKENS,
         system: THINK_PROMPT,
         messages: [{ role: 'user', content: context }],
       }),
     })
 
     if (!response.ok) {
-      return res.status(response.status).json({ error: `API error: ${response.status}` })
+      const message = await parseAnthropicError(response)
+      return res.status(response.status).json({ error: message })
     }
 
     const data = await response.json()
-    const reply = data.content?.[0]?.text || 'Analysis unavailable.'
+    const reply = extractAnthropicText(data, 'Analysis unavailable.')
 
     return res.status(200).json({ reply })
   } catch (err) {

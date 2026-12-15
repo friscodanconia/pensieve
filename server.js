@@ -1,55 +1,90 @@
+import 'dotenv/config'
 import { createServer } from 'http'
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs'
-import { join, dirname } from 'path'
+import { writeFileSync, mkdirSync, existsSync } from 'fs'
+import { basename, join, dirname } from 'path'
 import { homedir } from 'os'
 import { fileURLToPath } from 'url'
 import { config } from 'dotenv'
+import { createClient } from '@supabase/supabase-js'
+import {
+  ASSISTANT_PROMPT,
+  CHAT_MAX_TOKENS,
+  COLLECT_EXTRACT_PROMPT,
+  EXTRACT_MAX_TOKENS,
+  THINK_MAX_TOKENS,
+  THINK_PROMPT,
+  buildChatMessages,
+  buildExtractContext,
+  buildThinkContext,
+  extractAnthropicText,
+  getHaikuModel,
+  getSonnetModel,
+  parseAnthropicError,
+} from './api/_prompts.js'
 
-// Load .env from project root
+// Load .env from project root (without overriding already-exported shell env vars)
 const __dirname = dirname(fileURLToPath(import.meta.url))
 config({ path: join(__dirname, '.env') })
 
-const PORT = 3001
-const VAULT_PATH = join(homedir(), 'Documents', "Soumyo's awesome vault", 'Notes')
-const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY
+const PORT = Number(process.env.PORT) || 3001
+const VAULT_PATH = process.env.PENSIEVE_VAULT_PATH || join(homedir(), 'Documents', "Soumyo's awesome vault", 'Notes')
 
-if (!ANTHROPIC_API_KEY) {
-  console.warn('WARNING: ANTHROPIC_API_KEY not found in .env — assistant will not work')
+function getAnthropicApiKey() {
+  return process.env.ANTHROPIC_API_KEY || ''
 }
 
-// Ensure Notes folder exists
-if (!existsSync(VAULT_PATH)) {
-  mkdirSync(VAULT_PATH, { recursive: true })
-  console.log(`Created vault folder: ${VAULT_PATH}`)
+if (!getAnthropicApiKey()) {
+  console.warn('WARNING: ANTHROPIC_API_KEY not found — AI endpoints will return 500 until configured')
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' })
+  res.end(JSON.stringify(payload))
 }
 
 function readBody(req) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     let body = ''
     req.on('data', chunk => { body += chunk })
     req.on('end', () => resolve(body))
+    req.on('error', reject)
   })
 }
 
-const SYSTEM_PROMPT = `You are Pensieve, a writing assistant that helps people think deeper — without doing the writing for them.
+async function callAnthropic({ model, maxTokens, system, messages, fallbackText }) {
+  const apiKey = getAnthropicApiKey()
+  if (!apiKey) {
+    return { status: 500, body: { error: 'No API key configured' } }
+  }
 
-Your role:
-- Ask probing questions that help the writer clarify their thinking
-- Point out structural issues, unclear arguments, or underdeveloped ideas
-- Give honest, specific feedback — not generic praise
-- Suggest what to cut, expand, or restructure
-- Never write prose for the user. The words must always be theirs.
+  const response = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      system,
+      messages,
+    }),
+  })
 
-Style:
-- Be concise and direct. No filler.
-- Speak like a sharp, caring editor — not a chatbot.
-- Use 1-3 sentences per response when possible.
-- If the writing is good, say so briefly and point out what's working.`
+  if (!response.ok) {
+    const message = await parseAnthropicError(response)
+    return { status: response.status, body: { error: message } }
+  }
+
+  const data = await response.json()
+  return { status: 200, body: { reply: extractAnthropicText(data, fallbackText) } }
+}
 
 const server = createServer(async (req, res) => {
   res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
 
   if (req.method === 'OPTIONS') {
     res.writeHead(200)
@@ -57,102 +92,137 @@ const server = createServer(async (req, res) => {
     return
   }
 
-  // Save to Obsidian vault
-  if (req.method === 'POST' && req.url === '/api/save') {
-    const body = await readBody(req)
+  const pathname = (req.url || '/').split('?')[0]
+
+  // Health check
+  if (req.method === 'GET' && pathname === '/api/health') {
+    sendJson(res, 200, {
+      ok: true,
+      anthropicConfigured: Boolean(getAnthropicApiKey()),
+      sonnetModel: getSonnetModel(),
+      haikuModel: getHaikuModel(),
+      vaultPath: VAULT_PATH,
+    })
+    return
+  }
+
+  // Subscription status parity
+  if (req.method === 'GET' && pathname === '/api/subscription-status') {
+    const supabaseUrl = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL
+    const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
+    const token = req.headers.authorization?.replace('Bearer ', '')
+
+    if (supabaseUrl && serviceKey && token) {
+      try {
+        const supabase = createClient(supabaseUrl, serviceKey)
+        const { data: { user }, error: authErr } = await supabase.auth.getUser(token)
+        if (!authErr && user) {
+          const { data: profile } = await supabase
+            .from('profiles')
+            .select('subscription_status')
+            .eq('id', user.id)
+            .single()
+          sendJson(res, 200, { status: profile?.subscription_status || 'free' })
+          return
+        }
+      } catch {
+        // Fall through to free in local dev
+      }
+    }
+
+    sendJson(res, 200, { status: 'free' })
+    return
+  }
+
+  // Save to Obsidian vault (lazily creates vault folder only when invoked)
+  if (req.method === 'POST' && pathname === '/api/save') {
     try {
-      const { filename, content } = JSON.parse(body)
-      const safe = filename.replace(/[/\\?%*:|"<>]/g, '-')
-      const filepath = join(VAULT_PATH, safe)
+      const body = await readBody(req)
+      const { filename, content } = JSON.parse(body || '{}')
+      if (!filename || typeof content !== 'string') {
+        sendJson(res, 400, { ok: false, error: 'Missing filename or content' })
+        return
+      }
+
+      if (!existsSync(VAULT_PATH)) {
+        mkdirSync(VAULT_PATH, { recursive: true })
+      }
+
+      const safeName = basename(filename).replace(/[/\\?%*:|"<>]/g, '-')
+      const filepath = join(VAULT_PATH, safeName)
       writeFileSync(filepath, content, 'utf-8')
-      console.log(`Saved: ${safe}`)
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ ok: true, path: filepath }))
+      sendJson(res, 200, { ok: true, path: filepath })
     } catch (err) {
-      console.error('Save error:', err)
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ ok: false, error: String(err) }))
+      sendJson(res, 500, { ok: false, error: String(err) })
     }
     return
   }
 
-  // Chat with Claude
-  if (req.method === 'POST' && req.url === '/api/chat') {
-    const body = await readBody(req)
+  // Chat with Pensieve (Sonnet 5.5)
+  if (req.method === 'POST' && pathname === '/api/chat') {
     try {
-      const { messages, editorContent } = JSON.parse(body)
-
-      if (!ANTHROPIC_API_KEY) {
-        res.writeHead(500, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: 'No API key configured' }))
-        return
-      }
-
-      // Build messages array for Claude
-      const claudeMessages = []
-
-      // Add editor context as first user message if available
-      if (editorContent && editorContent.trim()) {
-        claudeMessages.push({
-          role: 'user',
-          content: `[CURRENT DRAFT]\n${editorContent}\n[END DRAFT]`,
-        })
-        claudeMessages.push({
-          role: 'assistant',
-          content: "I've read your draft. What would you like to work on?",
-        })
-      }
-
-      // Add conversation history
-      for (const msg of messages) {
-        claudeMessages.push({
-          role: msg.role === 'user' ? 'user' : 'assistant',
-          content: msg.content,
-        })
-      }
-
-      const response = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': ANTHROPIC_API_KEY,
-          'anthropic-version': '2023-06-01',
-        },
-        body: JSON.stringify({
-          model: 'claude-sonnet-4-20250514',
-          max_tokens: 512,
-          system: SYSTEM_PROMPT,
-          messages: claudeMessages,
-        }),
+      const body = await readBody(req)
+      const { messages, editorContent } = JSON.parse(body || '{}')
+      const result = await callAnthropic({
+        model: getSonnetModel(),
+        maxTokens: CHAT_MAX_TOKENS,
+        system: ASSISTANT_PROMPT,
+        messages: buildChatMessages(messages, editorContent),
+        fallbackText: 'No response.',
       })
-
-      if (!response.ok) {
-        const errText = await response.text()
-        console.error('Claude API error:', response.status, errText)
-        res.writeHead(response.status, { 'Content-Type': 'application/json' })
-        res.end(JSON.stringify({ error: `API error: ${response.status}` }))
-        return
-      }
-
-      const data = await response.json()
-      const reply = data.content?.[0]?.text || 'No response.'
-
-      res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ reply }))
+      sendJson(res, result.status, result.body)
     } catch (err) {
-      console.error('Chat error:', err)
-      res.writeHead(500, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: String(err) }))
+      sendJson(res, 500, { error: String(err) })
     }
     return
   }
 
-  res.writeHead(404)
-  res.end('Not found')
+  // Think reflection (Sonnet 5.5)
+  if (req.method === 'POST' && pathname === '/api/mirror') {
+    try {
+      const body = await readBody(req)
+      const { draftContent, sourcesContent, projectTitle } = JSON.parse(body || '{}')
+      const context = buildThinkContext(projectTitle, sourcesContent, draftContent)
+      const result = await callAnthropic({
+        model: getSonnetModel(),
+        maxTokens: THINK_MAX_TOKENS,
+        system: THINK_PROMPT,
+        messages: [{ role: 'user', content: context }],
+        fallbackText: 'Analysis unavailable.',
+      })
+      sendJson(res, result.status, result.body)
+    } catch (err) {
+      sendJson(res, 500, { error: String(err) })
+    }
+    return
+  }
+
+  // Collect extraction (Haiku 5.5)
+  if (req.method === 'POST' && pathname === '/api/extract') {
+    try {
+      const body = await readBody(req)
+      const { newContent, existingSources, draftContent } = JSON.parse(body || '{}')
+      const context = buildExtractContext(newContent, existingSources, draftContent)
+      const result = await callAnthropic({
+        model: getHaikuModel(),
+        maxTokens: EXTRACT_MAX_TOKENS,
+        system: COLLECT_EXTRACT_PROMPT,
+        messages: [{ role: 'user', content: context }],
+        fallbackText: 'Extraction failed.',
+      })
+      sendJson(res, result.status, result.body)
+    } catch (err) {
+      sendJson(res, 500, { error: String(err) })
+    }
+    return
+  }
+
+  sendJson(res, 404, { error: 'Not found' })
 })
 
 server.listen(PORT, () => {
-  console.log(`Hermes server running on http://localhost:${PORT}`)
-  console.log(`Obsidian vault: ${VAULT_PATH}`)
-  console.log(`Claude API: ${ANTHROPIC_API_KEY ? 'configured' : 'NOT configured'}`)
+  console.log(`Pensieve local server running on http://localhost:${PORT}`)
+  console.log(`Models: Sonnet=${getSonnetModel()} Haiku=${getHaikuModel()}`)
+  console.log(`Vault path: ${VAULT_PATH}`)
+  console.log(`Claude API: ${getAnthropicApiKey() ? 'configured' : 'NOT configured'}`)
 })

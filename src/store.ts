@@ -1,69 +1,136 @@
-import type { Project } from './types'
-import { TAB_COLORS } from './types'
+import type { Project, TabData } from './types'
+import { TAB_COLORS, TAB_COLLECT, TAB_THINK, TAB_WRITE } from './types'
 import { upsertProject, deleteProjectFromDb } from './lib/db'
 
 const STORAGE_KEY = 'pensieve-projects'
 const ACTIVE_PROJECT_KEY = 'pensieve-active-project'
 
+export function hasHtmlContent(html: string): boolean {
+  if (!html) return false
+  if (/<img\b/i.test(html)) return true
+  return html.replace(/<[^>]*>/g, '').trim().length > 0
+}
 
-// Migrate a project from 5-tab to 3-tab structure
+export function computeThinkHash(collectMarkdown: string, writeMarkdown: string): string {
+  const collect = collectMarkdown.trim()
+  const write = writeMarkdown.trim()
+  if (!collect && !write) return ''
+
+  const input = `${collect}\n---\n${write}`
+  let hash = 0x811c9dc5
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+
+// Migrate a project from 5-tab to 3-tab Collect/Think/Write structure
 function migrate5TabProject(p: Project): Project {
   if (p.tabs.length <= 3) return p
 
   const draftContent = p.tabs[0]?.content || ''
   const sourceParts = [1, 2, 3]
     .map(i => p.tabs[i]?.content || '')
-    .filter(c => c.replace(/<[^>]*>/g, '').trim().length > 0)
+    .filter(c => hasHtmlContent(c))
   const sourcesContent = sourceParts.join('<hr>')
+  const thinkContent = p.thinkContent ?? ''
+
+  const tabMap: Record<number, number> = {
+    0: TAB_WRITE,
+    1: TAB_COLLECT,
+    2: TAB_COLLECT,
+    3: TAB_COLLECT,
+    4: TAB_THINK,
+  }
+  const newActiveTab = tabMap[p.activeTab] ?? TAB_COLLECT
 
   return {
     ...p,
-    tabs: TAB_COLORS.map((color, i) => {
-      if (i === 0) return { color, content: sourcesContent, hasContent: sourcesContent.replace(/<[^>]*>/g, '').trim().length > 0 }
-      if (i === 1) return { color, content: '', hasContent: false }
-      if (i === 2) return { color, content: draftContent, hasContent: draftContent.replace(/<[^>]*>/g, '').trim().length > 0 }
-      return { color, content: '', hasContent: false }
-    }),
-    activeTab: 0,
+    thinkContent: thinkContent || undefined,
+    tabs: [
+      { color: 'amber', content: sourcesContent, hasContent: hasHtmlContent(sourcesContent) },
+      { color: 'sage', content: thinkContent, hasContent: Boolean(thinkContent.trim()) },
+      { color: 'coral', content: draftContent, hasContent: hasHtmlContent(draftContent) },
+    ],
+    activeTab: newActiveTab,
   }
 }
 
 // Migrate from old 3-tab (Draft/Sources/Mirror: coral/amber/sage)
 // to new 3-tab (Collect/Think/Write: amber/sage/coral)
 function migrateToCollectThinkWrite(p: Project): Project {
-  // Detect old layout: tabs[0].color === 'coral' means old Draft-first order
-  if (p.tabs.length !== 3 || p.tabs[0].color !== 'coral') return p
+  if (p.tabs.length !== 3 || p.tabs[0]?.color !== 'coral') return p
 
-  const oldDraft = p.tabs[0]   // coral — was Draft
-  const oldSources = p.tabs[1] // amber — was Sources
-  // old Mirror (sage) content is discarded — Think generates fresh
+  const oldDraft = p.tabs[0]
+  const oldSources = p.tabs[1]
+  const thinkContent = p.thinkContent ?? ''
 
-  // Map active tab: old 0 (Draft) → new 2 (Write), old 1 (Sources) → new 0 (Collect), old 2 (Mirror) → new 1 (Think)
-  const tabMap: Record<number, number> = { 0: 2, 1: 0, 2: 1 }
-  const newActiveTab = tabMap[p.activeTab] ?? 0
+  const tabMap: Record<number, number> = { 0: TAB_WRITE, 1: TAB_COLLECT, 2: TAB_THINK }
+  const newActiveTab = tabMap[p.activeTab] ?? TAB_COLLECT
 
-  // Add "Imported from Sources" label if sources had content
-  const sourcesHasContent = oldSources.content.replace(/<[^>]*>/g, '').trim().length > 0
-  const collectContent = sourcesHasContent
-    ? `<p><em>Imported from Sources</em></p><hr>${oldSources.content}`
-    : oldSources.content
+  const rawSources = oldSources?.content || ''
+  const sourcesHasContent = hasHtmlContent(rawSources)
+  const importPrefix = '<p><em>Imported from Sources</em></p><hr>'
+  const collectContent = sourcesHasContent && !rawSources.startsWith(importPrefix)
+    ? `${importPrefix}${rawSources}`
+    : rawSources
+
+  const draftContent = oldDraft?.content || ''
 
   return {
     ...p,
+    thinkContent: thinkContent || undefined,
     tabs: [
       { color: 'amber', content: collectContent, hasContent: sourcesHasContent },
-      { color: 'sage', content: '', hasContent: false },
-      { color: 'coral', content: oldDraft.content, hasContent: oldDraft.content.replace(/<[^>]*>/g, '').trim().length > 0 },
+      { color: 'sage', content: thinkContent, hasContent: Boolean(thinkContent.trim()) },
+      { color: 'coral', content: draftContent, hasContent: hasHtmlContent(draftContent) },
     ],
     activeTab: newActiveTab,
   }
 }
 
-function migrateProject(p: Project): Project {
-  let result = p
-  if (result.tabs.length > 3) result = migrate5TabProject(result)
-  if (result.tabs[0].color === 'coral') result = migrateToCollectThinkWrite(result)
-  return result
+export function migrateProject(p: Project): Project {
+  const safeTabs = Array.isArray(p.tabs) ? p.tabs : []
+  let result: Project = { ...p, tabs: safeTabs }
+
+  if (result.tabs.length > 3) {
+    result = migrate5TabProject(result)
+  }
+  if (result.tabs.length === 3 && result.tabs[0]?.color === 'coral') {
+    result = migrateToCollectThinkWrite(result)
+  }
+
+  // Ensure exactly 3 tabs in Collect/Think/Write (amber/sage/coral) order
+  const normalizedTabs: TabData[] = TAB_COLORS.map((color, i) => {
+    const existing = result.tabs[i]
+    const content = existing?.content || ''
+    return {
+      color,
+      content,
+      hasContent: i === TAB_THINK ? Boolean(content.trim()) : hasHtmlContent(content),
+    }
+  })
+
+  // Reconcile thinkContent <-> tabs[TAB_THINK].content
+  const existingThink = result.thinkContent?.trim()
+    ? result.thinkContent
+    : (normalizedTabs[TAB_THINK].content.trim() ? normalizedTabs[TAB_THINK].content : '')
+
+  normalizedTabs[TAB_THINK] = {
+    color: 'sage',
+    content: existingThink,
+    hasContent: Boolean(existingThink.trim()),
+  }
+
+  const clampedActiveTab = Math.max(0, Math.min(2, Number.isFinite(result.activeTab) ? result.activeTab : 0))
+
+  return {
+    ...result,
+    tabs: normalizedTabs,
+    activeTab: clampedActiveTab,
+    thinkContent: existingThink || undefined,
+  }
 }
 
 function createDefaultProject(): Project {
@@ -75,7 +142,7 @@ function createDefaultProject(): Project {
       content: '',
       hasContent: false,
     })),
-    activeTab: 0,
+    activeTab: TAB_COLLECT,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
@@ -90,7 +157,7 @@ export function createNewProject(): Project {
       content: '',
       hasContent: false,
     })),
-    activeTab: 0,
+    activeTab: TAB_COLLECT,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   }
@@ -101,10 +168,8 @@ export function loadProjects(): Project[] {
     const data = localStorage.getItem(STORAGE_KEY)
     if (data) {
       const projects = JSON.parse(data) as Project[]
-      if (projects.length > 0) {
-        // Migrate any old 5-tab projects
+      if (Array.isArray(projects) && projects.length > 0) {
         const migrated = projects.map(migrateProject)
-        // Save if migration happened
         if (JSON.stringify(migrated) !== data) {
           saveProjects(migrated)
         }
@@ -129,21 +194,32 @@ export function saveActiveProjectId(id: string) {
   localStorage.setItem(ACTIVE_PROJECT_KEY, id)
 }
 
-// Debounced Supabase sync
-let syncTimer: ReturnType<typeof setTimeout> | null = null
+// Per-project debounced Supabase sync
+const syncTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 export function syncProjectToSupabase(userId: string | undefined, project: Project) {
   if (!userId) return
 
-  if (syncTimer) clearTimeout(syncTimer)
-  syncTimer = setTimeout(() => {
-    upsertProject(userId, project).catch(() => {
+  const existing = syncTimers.get(project.id)
+  if (existing) clearTimeout(existing)
+
+  const snapshot = project
+  const timer = setTimeout(() => {
+    syncTimers.delete(snapshot.id)
+    upsertProject(userId, snapshot).catch(() => {
       // Silent fail — localStorage is the fallback
     })
   }, 2000)
+
+  syncTimers.set(project.id, timer)
 }
 
 export function deleteProjectEverywhere(projectId: string, userId: string | undefined) {
+  const pending = syncTimers.get(projectId)
+  if (pending) {
+    clearTimeout(pending)
+    syncTimers.delete(projectId)
+  }
   if (userId) {
     deleteProjectFromDb(projectId).catch(() => {})
   }
@@ -157,7 +233,12 @@ export function countWords(html: string): number {
   return words.length
 }
 
-export function htmlToMarkdown(html: string): string {
+export interface HtmlToMarkdownOptions {
+  omitDataUriImages?: boolean
+}
+
+export function htmlToMarkdown(html: string, options?: HtmlToMarkdownOptions): string {
+  if (!html) return ''
   const div = document.createElement('div')
   div.innerHTML = html
 
@@ -177,8 +258,12 @@ export function htmlToMarkdown(html: string): string {
       case 'h2': return `## ${children}\n\n`
       case 'h3': return `### ${children}\n\n`
       case 'p': return `${children}\n\n`
-      case 'strong': return `**${children}**`
-      case 'em': return `*${children}*`
+      case 'strong':
+      case 'b':
+        return `**${children}**`
+      case 'em':
+      case 'i':
+        return `*${children}*`
       case 'code':
         if (el.parentElement?.tagName.toLowerCase() === 'pre') return children
         return `\`${children}\``
@@ -197,12 +282,214 @@ export function htmlToMarkdown(html: string): string {
         const href = el.getAttribute('href') || ''
         return `[${children}](${href})`
       }
+      case 'img': {
+        const src = el.getAttribute('src') || ''
+        const alt = el.getAttribute('alt') || ''
+        if (!src) return ''
+        if (options?.omitDataUriImages && src.startsWith('data:')) {
+          return alt ? `[Image: ${alt}]\n\n` : '[Image]\n\n'
+        }
+        return `![${alt}](${src})\n\n`
+      }
       case 'hr': return '---\n\n'
-      case 's': return `~~${children}~~`
+      case 's':
+      case 'del':
+        return `~~${children}~~`
       case 'br': return '\n'
       default: return children
     }
   }
 
   return Array.from(div.childNodes).map(processNode).join('').trim()
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+function isSafeLinkUrl(url: string): boolean {
+  const unescaped = url.replace(/&amp;/g, '&').trim().toLowerCase()
+  return (
+    unescaped.startsWith('https://') ||
+    unescaped.startsWith('http://') ||
+    unescaped.startsWith('mailto:')
+  )
+}
+
+function formatInlineMarkdown(raw: string): string {
+  const codePlaceholders: string[] = []
+  let out = escapeHtml(raw)
+
+  // Protect inline code spans from bold/italic/link transforms
+  out = out.replace(/`([^`]+)`/g, (_match, code: string) => {
+    const idx = codePlaceholders.length
+    codePlaceholders.push(`<code>${code}</code>`)
+    return `%%PENSIEVE_CODE_${idx}%%`
+  })
+
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, href: string) => {
+    if (!isSafeLinkUrl(href)) return label
+    return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`
+  })
+
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  out = out.replace(/~~([^~]+)~~/g, '<s>$1</s>')
+  out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+
+  out = out.replace(/%%PENSIEVE_CODE_(\d+)%%/g, (_match, idxStr: string) => {
+    return codePlaceholders[Number(idxStr)] || ''
+  })
+
+  return out
+}
+
+export function markdownToHtml(markdown: string): string {
+  if (!markdown || !markdown.trim()) return ''
+
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
+  const htmlParts: string[] = []
+  let i = 0
+
+  while (i < lines.length) {
+    const line = lines[i]
+    const trimmed = line.trim()
+
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    // Fenced code block
+    if (trimmed.startsWith('```')) {
+      const codeLines: string[] = []
+      i++
+      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+        codeLines.push(escapeHtml(lines[i]))
+        i++
+      }
+      if (i < lines.length) i++
+      htmlParts.push(`<pre><code>${codeLines.join('\n')}</code></pre>`)
+      continue
+    }
+
+    // Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      htmlParts.push('<hr>')
+      i++
+      continue
+    }
+
+    // Headings
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1].length
+      htmlParts.push(`<h${level}>${formatInlineMarkdown(headingMatch[2])}</h${level}>`)
+      i++
+      continue
+    }
+
+    // Blockquote
+    if (trimmed.startsWith('>')) {
+      const quoteLines: string[] = []
+      while (i < lines.length && lines[i].trim().startsWith('>')) {
+        quoteLines.push(lines[i].trim().replace(/^>\s?/, ''))
+        i++
+      }
+      const quoteBody = quoteLines
+        .filter(Boolean)
+        .map(q => `<p>${formatInlineMarkdown(q)}</p>`)
+        .join('')
+      htmlParts.push(`<blockquote>${quoteBody || '<p></p>'}</blockquote>`)
+      continue
+    }
+
+    // Unordered list
+    if (/^(?:[-*•])\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (i < lines.length && /^(?:[-*•])\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^(?:[-*•])\s+/, ''))
+        i++
+      }
+      htmlParts.push(`<ul>${items.map(item => `<li><p>${formatInlineMarkdown(item)}</p></li>`).join('')}</ul>`)
+      continue
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: string[] = []
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        items.push(lines[i].trim().replace(/^\d+\.\s+/, ''))
+        i++
+      }
+      htmlParts.push(`<ol>${items.map(item => `<li><p>${formatInlineMarkdown(item)}</p></li>`).join('')}</ol>`)
+      continue
+    }
+
+    // Paragraph (consecutive plain lines until blank or block starter)
+    const paraLines: string[] = [trimmed]
+    i++
+    while (i < lines.length) {
+      const nextTrimmed = lines[i].trim()
+      if (
+        !nextTrimmed ||
+        nextTrimmed.startsWith('```') ||
+        /^(?:-{3,}|\*{3,}|_{3,})$/.test(nextTrimmed) ||
+        /^#{1,3}\s+/.test(nextTrimmed) ||
+        nextTrimmed.startsWith('>') ||
+        /^(?:[-*•])\s+/.test(nextTrimmed) ||
+        /^\d+\.\s+/.test(nextTrimmed)
+      ) {
+        break
+      }
+      paraLines.push(nextTrimmed)
+      i++
+    }
+    htmlParts.push(`<p>${paraLines.map(formatInlineMarkdown).join('<br>')}</p>`)
+  }
+
+  return htmlParts.join('')
+}
+
+export function exportProjectAsMarkdown(project: Project): string {
+  const title = project.title?.trim() || 'Untitled'
+  const sections: string[] = [`# ${title}`]
+
+  const collectMd = htmlToMarkdown(project.tabs[TAB_COLLECT]?.content || '')
+  if (collectMd.trim()) {
+    sections.push(`## Collect\n\n${collectMd.trim()}`)
+  }
+
+  const thinkMd = (project.thinkContent ?? project.tabs[TAB_THINK]?.content ?? '').trim()
+  if (thinkMd) {
+    sections.push(`## Think\n\n${thinkMd}`)
+  }
+
+  const writeMd = htmlToMarkdown(project.tabs[TAB_WRITE]?.content || '')
+  if (writeMd.trim()) {
+    sections.push(`## Write\n\n${writeMd.trim()}`)
+  }
+
+  return sections.join('\n\n')
+}
+
+export function downloadMarkdownFile(filename: string, content: string): void {
+  const cleanName = (filename.trim() || 'Untitled')
+    .replace(/[/\\?%*:|"<>]/g, '-')
+    .replace(/\s+/g, ' ')
+  const finalName = cleanName.toLowerCase().endsWith('.md') ? cleanName : `${cleanName}.md`
+
+  const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = finalName
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
