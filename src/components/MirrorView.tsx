@@ -34,9 +34,7 @@ export default function MirrorView({
   analysis, onAnalysis, status, onStatus, lastUpdated, onLastUpdated, onCreditUpdate,
 }: MirrorViewProps) {
   const contentHashRef = useRef(`${draftMarkdown}|||${sourcesMarkdown}`)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const analysisGenRef = useRef(0)
-  const prevAnalysisRef = useRef(analysis)
 
   const runAnalysis = useCallback(async () => {
     if (!draftMarkdown.trim() && !sourcesMarkdown.trim()) {
@@ -92,21 +90,11 @@ export default function MirrorView({
     }
   }, [draftMarkdown, sourcesMarkdown, projectTitle, onAnalysis, onStatus, onLastUpdated, onCreditUpdate])
 
-  // Only re-analyze when content actually changes, not on remount
+  // Track content hash for first-load detection (no auto-refresh — manual only)
   useEffect(() => {
     const hash = `${draftMarkdown}|||${sourcesMarkdown}`
-    if (hash === contentHashRef.current) return
     contentHashRef.current = hash
-
-    if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      runAnalysis()
-    }, 5000)
-
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current)
-    }
-  }, [draftMarkdown, sourcesMarkdown, runAnalysis])
+  }, [draftMarkdown, sourcesMarkdown])
 
   // Run on first mount if no analysis exists yet
   useEffect(() => {
@@ -116,20 +104,6 @@ export default function MirrorView({
       runAnalysis()
     }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Detect project switch: analysis cleared from non-empty → '' while content exists.
-  // The content-change effect would debounce 5 seconds; bypass it and run immediately.
-  useEffect(() => {
-    const wasNonEmpty = prevAnalysisRef.current !== ''
-    prevAnalysisRef.current = analysis
-
-    if (wasNonEmpty && analysis === '' && status === 'idle' && (draftMarkdown.trim() || sourcesMarkdown.trim())) {
-      const hash = `${draftMarkdown}|||${sourcesMarkdown}`
-      contentHashRef.current = hash
-      if (timerRef.current) clearTimeout(timerRef.current)
-      runAnalysis()
-    }
-  }, [analysis, status, draftMarkdown, sourcesMarkdown, runAnalysis])
 
   // Empty state
   if (!draftMarkdown.trim() && !sourcesMarkdown.trim()) {
@@ -147,9 +121,10 @@ export default function MirrorView({
       }}>
         <div style={{ fontSize: '36px', opacity: 0.3 }}>&#9671;</div>
         <div style={{ fontSize: '14px', maxWidth: '340px', lineHeight: 1.7 }}>
-          Mirror reflects your writing back to you.
+          Nothing to analyze yet.
           <br />
-          Start writing in <strong style={{ color: 'var(--text-secondary)' }}>Draft</strong> and it will come alive.
+          Add some material in <strong style={{ color: 'var(--text-secondary)' }}>Collect</strong> first.
+          Think reads your material and finds the patterns you are not seeing.
         </div>
       </div>
     )
@@ -180,7 +155,7 @@ export default function MirrorView({
           ))}
         </div>
         <div style={{ fontSize: '15px', color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-          Reading your draft and sources
+          Reading your material and writing
         </div>
         <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
           This takes a few seconds
