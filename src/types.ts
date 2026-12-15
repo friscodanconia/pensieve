@@ -1,5 +1,9 @@
 export type TabColor = 'coral' | 'amber' | 'sage'
 
+export const TAB_COLLECT = 0
+export const TAB_THINK = 1
+export const TAB_WRITE = 2
+
 export interface TabRole {
   color: TabColor
   label: string
@@ -10,25 +14,25 @@ export interface TabRole {
 
 export const TAB_ROLES: TabRole[] = [
   {
-    color: 'coral',
-    label: 'Draft',
-    icon: '✎',
-    tooltip: 'Your writing. This is where the words live.',
-    editable: true,
-  },
-  {
     color: 'amber',
-    label: 'Sources',
+    label: 'Collect',
     icon: '◈',
-    tooltip: 'Raw material — paste articles, quotes, links, data. Pensieve extracts what matters.',
+    tooltip: 'Gather your material — articles, notes, quotes, images, voice, fragments.',
     editable: true,
   },
   {
     color: 'sage',
-    label: 'Mirror',
+    label: 'Think',
     icon: '◇',
-    tooltip: 'A living analysis of your writing — structure, gaps, voice, unused sources. Updated automatically.',
+    tooltip: 'AI analysis of your material and writing.',
     editable: false,
+  },
+  {
+    color: 'coral',
+    label: 'Write',
+    icon: '✎',
+    tooltip: 'Your writing space.',
+    editable: true,
   },
 ]
 
@@ -36,6 +40,11 @@ export interface TabData {
   color: TabColor
   content: string
   hasContent: boolean
+}
+
+export interface ChatMessage {
+  role: 'user' | 'assistant'
+  content: string
 }
 
 export interface Project {
@@ -46,9 +55,13 @@ export interface Project {
   createdAt: number
   updatedAt: number
   mirrorContent?: string
+  thinkContent?: string
+  thinkLastUpdated?: string | null
+  thinkSourceHash?: string
+  chatHistory?: ChatMessage[]
 }
 
-export const TAB_COLORS: TabColor[] = ['coral', 'amber', 'sage']
+export const TAB_COLORS: TabColor[] = ['amber', 'sage', 'coral']
 
 export const TAB_CSS_COLORS: Record<TabColor, { solid: string; light: string }> = {
   coral: { solid: '#e8705a', light: '#e8705a40' },

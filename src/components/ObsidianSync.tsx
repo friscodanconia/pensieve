@@ -1,13 +1,22 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { SaveIcon } from './Icons'
-import { TAB_ROLES } from '../types'
+import { TAB_ROLES, TAB_WRITE } from '../types'
 
 interface ObsidianSyncProps {
+  projectId: string
   projectTitle: string
   markdown: string
   tabIndex: number
   tabColor: string
   userEmail: string | null
+}
+
+interface SyncSnapshot {
+  projectId: string
+  projectTitle: string
+  markdown: string
+  tabIndex: number
+  tabColor: string
 }
 
 const OWNER_EMAIL = import.meta.env.VITE_OWNER_EMAIL || ''
@@ -24,9 +33,20 @@ async function tauriInvoke(cmd: string, args: Record<string, unknown>): Promise<
   return invoke(cmd, args)
 }
 
-export default function ObsidianSync({ projectTitle, markdown, tabIndex, tabColor, userEmail }: ObsidianSyncProps) {
+function snapshotKey(projectId: string, tabIndex: number): string {
+  return `${projectId}:${tabIndex}`
+}
+
+export default function ObsidianSync({
+  projectId,
+  projectTitle,
+  markdown,
+  tabIndex,
+  tabColor,
+  userEmail,
+}: ObsidianSyncProps) {
   const tauri = isTauri()
-  // Compute visibility before hooks but use it as a guard inside effects
+  // Compute visibility before hooks and use it as a guard inside effects (Rules of Hooks)
   const shouldShow = tauri || !OWNER_EMAIL || userEmail === OWNER_EMAIL
 
   const [status, setStatus] = useState<SyncStatus>('idle')
@@ -34,38 +54,42 @@ export default function ObsidianSync({ projectTitle, markdown, tabIndex, tabColo
   const [retryCount, setRetryCount] = useState(0)
   const [vaultExists, setVaultExists] = useState(true)
 
-  // Track the latest values for beforeunload flush
-  const latestRef = useRef({ projectTitle, markdown, tabIndex, tabColor })
+  // Track previous snapshot and last saved content per project+tab
+  const prevSnapshotRef = useRef<SyncSnapshot>({
+    projectId,
+    projectTitle,
+    markdown,
+    tabIndex,
+    tabColor,
+  })
   const pendingRef = useRef(false)
-  const lastSavedContentRef = useRef('')
-  const prevTabRef = useRef(tabIndex)
+  const lastSavedByKeyRef = useRef<Map<string, string>>(new Map())
 
-  useEffect(() => {
-    latestRef.current = { projectTitle, markdown, tabIndex, tabColor }
-  }, [projectTitle, markdown, tabIndex, tabColor])
+  const buildPayload = useCallback((snapshot: SyncSnapshot) => {
+    const tabLabel = TAB_ROLES[snapshot.tabIndex]?.label || 'Note'
+    const safeTitle = snapshot.projectTitle?.trim() || 'Untitled'
+    const filename = snapshot.tabIndex === TAB_WRITE
+      ? `${safeTitle}.md`
+      : `${safeTitle} - ${tabLabel}.md`
 
-  const buildPayload = useCallback((title: string, md: string, idx: number, color: string) => {
-    const tabLabel = TAB_ROLES[idx].label
-    const filename = idx === 0
-      ? `${title}.md`
-      : `${title} - ${tabLabel}.md`
     const frontmatter = `---
-title: "${title}"
+title: "${safeTitle.replace(/"/g, '\\"')}"
 tab: ${tabLabel}
-color: ${color}
+color: ${snapshot.tabColor}
 updated: ${new Date().toISOString()}
 source: pensieve
 ---
 
 `
-    return { filename, content: frontmatter + md }
+
+    return { filename, content: frontmatter + snapshot.markdown }
   }, [])
 
-  const saveToCloud = useCallback(async (retry = 0): Promise<boolean> => {
-    const { projectTitle: title, markdown: md, tabIndex: idx, tabColor: color } = latestRef.current
-    if (!md.trim()) return true
+  const saveSnapshot = useCallback(async (snapshot: SyncSnapshot, retry = 0): Promise<boolean> => {
+    if (!snapshot.markdown.trim()) return true
 
-    const payload = buildPayload(title, md, idx, color)
+    const payload = buildPayload(snapshot)
+    const key = snapshotKey(snapshot.projectId, snapshot.tabIndex)
 
     try {
       if (retry > 0) setStatus('retrying')
@@ -74,12 +98,10 @@ source: pensieve
       pendingRef.current = true
 
       if (isTauri()) {
-        // Native app: write directly to Obsidian vault via Rust backend
         const result = await tauriInvoke('save_to_vault', {
           filename: payload.filename,
           content: payload.content,
         }) as string
-        // If no vault found, hide sync UI silently
         if (result.includes('skipped')) {
           setVaultExists(false)
           pendingRef.current = false
@@ -87,7 +109,6 @@ source: pensieve
           return true
         }
       } else {
-        // Web: use Vercel API route
         const response = await fetch('/api/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -97,7 +118,7 @@ source: pensieve
       }
 
       pendingRef.current = false
-      lastSavedContentRef.current = md
+      lastSavedByKeyRef.current.set(key, snapshot.markdown)
       setRetryCount(0)
       setStatus('saved')
       setLastSaved(new Date().toLocaleTimeString())
@@ -106,7 +127,7 @@ source: pensieve
     } catch {
       if (retry < 2) {
         await new Promise(r => setTimeout(r, (retry + 1) * 2000))
-        return saveToCloud(retry + 1)
+        return saveSnapshot(snapshot, retry + 1)
       }
       pendingRef.current = false
       setRetryCount(retry)
@@ -123,41 +144,61 @@ source: pensieve
     }).catch(() => setVaultExists(false))
   }, [shouldShow, tauri])
 
-  // Auto-save on content change with debounce
+  // Flush previous tab/note snapshot on switch before updating prevSnapshotRef,
+  // and schedule debounced save for current content changes
   useEffect(() => {
-    if (!shouldShow || !markdown.trim()) return
-    // Skip if content hasn't actually changed since last save
-    if (markdown === lastSavedContentRef.current) return
+    const prev = prevSnapshotRef.current
+    const current: SyncSnapshot = { projectId, projectTitle, markdown, tabIndex, tabColor }
+    const switched = prev.projectId !== projectId || prev.tabIndex !== tabIndex
+
+    let flushTimer: ReturnType<typeof setTimeout> | null = null
+
+    if (shouldShow && switched) {
+      const prevKey = snapshotKey(prev.projectId, prev.tabIndex)
+      const prevSaved = lastSavedByKeyRef.current.get(prevKey)
+      if (pendingRef.current && prev.markdown.trim() && prevSaved !== prev.markdown) {
+        flushTimer = setTimeout(() => {
+          void saveSnapshot(prev)
+        }, 0)
+      }
+    }
+
+    prevSnapshotRef.current = current
+
+    if (!shouldShow || !markdown.trim()) {
+      return () => {
+        if (flushTimer) clearTimeout(flushTimer)
+      }
+    }
+
+    const currentKey = snapshotKey(projectId, tabIndex)
+    if (markdown === lastSavedByKeyRef.current.get(currentKey)) {
+      return () => {
+        if (flushTimer) clearTimeout(flushTimer)
+      }
+    }
 
     pendingRef.current = true
     const timer = setTimeout(() => {
-      saveToCloud()
+      void saveSnapshot(current)
     }, 2000)
 
-    return () => clearTimeout(timer)
-  }, [shouldShow, markdown, projectTitle, tabIndex, saveToCloud])
-
-  // Flush unsaved content on tab switch (immediate save, no debounce)
-  useEffect(() => {
-    if (!shouldShow) return
-    if (prevTabRef.current !== tabIndex) {
-      // Save the previous tab's content immediately
-      if (pendingRef.current && lastSavedContentRef.current !== latestRef.current.markdown) {
-        saveToCloud()
-      }
-      prevTabRef.current = tabIndex
+    return () => {
+      if (flushTimer) clearTimeout(flushTimer)
+      clearTimeout(timer)
     }
-  }, [shouldShow, tabIndex, saveToCloud])
+  }, [shouldShow, projectId, projectTitle, markdown, tabIndex, tabColor, saveSnapshot])
 
   // Flush on page close / navigate away
   useEffect(() => {
     if (!shouldShow) return
     const handleBeforeUnload = () => {
       if (!pendingRef.current) return
-      const { projectTitle: title, markdown: md, tabIndex: idx, tabColor: color } = latestRef.current
-      if (!md.trim() || md === lastSavedContentRef.current) return
+      const current = prevSnapshotRef.current
+      const key = snapshotKey(current.projectId, current.tabIndex)
+      if (!current.markdown.trim() || current.markdown === lastSavedByKeyRef.current.get(key)) return
 
-      const payload = buildPayload(title, md, idx, color)
+      const payload = buildPayload(current)
 
       if (isTauri()) {
         tauriInvoke('save_to_vault', { filename: payload.filename, content: payload.content }).catch(() => {})
@@ -169,9 +210,10 @@ source: pensieve
 
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden' && pendingRef.current) {
-        const { markdown: md } = latestRef.current
-        if (md.trim() && md !== lastSavedContentRef.current) {
-          saveToCloud()
+        const current = prevSnapshotRef.current
+        const key = snapshotKey(current.projectId, current.tabIndex)
+        if (current.markdown.trim() && current.markdown !== lastSavedByKeyRef.current.get(key)) {
+          void saveSnapshot(current)
         }
       }
     }
@@ -183,7 +225,7 @@ source: pensieve
       window.removeEventListener('beforeunload', handleBeforeUnload)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [shouldShow, buildPayload, saveToCloud])
+  }, [shouldShow, buildPayload, saveSnapshot])
 
   // In Tauri, it's always the owner's machine — skip email gate
   // On web, only show for the owner
@@ -229,7 +271,7 @@ source: pensieve
       }
       onClick={() => {
         if (status === 'error' || status === 'offline') {
-          saveToCloud()
+          void saveSnapshot(prevSnapshotRef.current)
         }
       }}
     >

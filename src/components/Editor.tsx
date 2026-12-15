@@ -2,7 +2,8 @@ import { useEditor, EditorContent } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import Link from '@tiptap/extension-link'
 import Placeholder from '@tiptap/extension-placeholder'
-import { Node as TiptapNode, mergeAttributes } from '@tiptap/core'
+import { Node as TiptapNode, mergeAttributes, type Editor as TiptapEditor } from '@tiptap/core'
+import { useEffect, useCallback, useState, useRef } from 'react'
 
 const ImageExtension = TiptapNode.create({
   name: 'image',
@@ -22,13 +23,80 @@ const ImageExtension = TiptapNode.create({
     return ['img', mergeAttributes(HTMLAttributes)]
   },
 })
-import { useEffect, useCallback, useState, useRef } from 'react'
 
 const TAB_PLACEHOLDERS = [
-  'Start writing. Everything saves automatically.',
-  'Paste articles, quotes, or data here. Pensieve uses this to analyze your Draft.',
+  'Drop in articles, notes, quotes, images, or fragments. Everything saves automatically.',
   '',
+  'Start writing. Your material is in Collect. Your analysis is in Think.',
 ]
+
+const editorPlaceholders = new WeakMap<TiptapEditor, string>()
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result as string)
+    reader.onerror = () => reject(new Error('Failed to read image'))
+    reader.readAsDataURL(file)
+  })
+}
+
+async function compressImageFile(file: File, maxDimension = 1200, quality = 0.82): Promise<string> {
+  if (file.type === 'image/svg+xml' || file.type === 'image/gif') {
+    return readFileAsDataUrl(file)
+  }
+
+  const objectUrl = URL.createObjectURL(file)
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image()
+      image.onload = () => resolve(image)
+      image.onerror = () => reject(new Error('Image decode failed'))
+      image.src = objectUrl
+    })
+
+    const { naturalWidth, naturalHeight } = img
+    if (!naturalWidth || !naturalHeight) {
+      return readFileAsDataUrl(file)
+    }
+
+    const scale = Math.min(1, maxDimension / Math.max(naturalWidth, naturalHeight))
+    const targetWidth = Math.max(1, Math.round(naturalWidth * scale))
+    const targetHeight = Math.max(1, Math.round(naturalHeight * scale))
+
+    const canvas = document.createElement('canvas')
+    canvas.width = targetWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      return readFileAsDataUrl(file)
+    }
+
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight)
+
+    const webp = canvas.toDataURL('image/webp', quality)
+    if (webp.startsWith('data:image/webp')) {
+      return webp
+    }
+    return canvas.toDataURL('image/jpeg', quality)
+  } catch {
+    return readFileAsDataUrl(file)
+  } finally {
+    URL.revokeObjectURL(objectUrl)
+  }
+}
+
+function normalizeLinkUrl(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (/^(?:javascript|data|vbscript):/i.test(trimmed)) {
+    return null
+  }
+  if (/^(?:https?:|mailto:|tel:|\/|#)/i.test(trimmed)) {
+    return trimmed
+  }
+  return `https://${trimmed}`
+}
 
 interface EditorProps {
   content: string
@@ -70,8 +138,11 @@ function ToolbarButton({ active, onClick, title, children }: {
 export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps) {
   const [showLinkInput, setShowLinkInput] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
+  const [linkError, setLinkError] = useState('')
+  const [hasExistingLink, setHasExistingLink] = useState(false)
   const [toolbarPos, setToolbarPos] = useState<{ top: number; left: number } | null>(null)
   const toolbarRef = useRef<HTMLDivElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
 
   const editor = useEditor({
     extensions: [
@@ -86,25 +157,32 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
       }),
       ImageExtension,
       Placeholder.configure({
-        placeholder: TAB_PLACEHOLDERS[tabIndex] || 'Start writing...',
+        placeholder: ({ editor: ed }) =>
+          editorPlaceholders.get(ed) ?? TAB_PLACEHOLDERS[tabIndex] ?? 'Start writing...',
       }),
     ],
     content,
-    onUpdate: ({ editor }) => {
-      onChange(editor.getHTML())
+    onUpdate: ({ editor: ed }) => {
+      onChange(ed.getHTML())
     },
-    onSelectionUpdate: ({ editor }) => {
-      const { from, to } = editor.state.selection
+    onSelectionUpdate: ({ editor: ed }) => {
+      const { from, to } = ed.state.selection
       if (from === to) {
         setToolbarPos(null)
         return
       }
-      // Get selection coordinates
-      const coords = editor.view.coordsAtPos(from)
-      const editorRect = editor.view.dom.getBoundingClientRect()
+      const coords = ed.view.coordsAtPos(from)
+      const editorRect = ed.view.dom.getBoundingClientRect()
+      const toolbarWidth = toolbarRef.current?.offsetWidth || 290
+      const maxLeft = Math.max(0, editorRect.width - toolbarWidth)
+      const rawLeft = coords.left - editorRect.left
+      const clampedLeft = Math.max(0, Math.min(rawLeft, maxLeft))
+      const aboveTop = coords.top - editorRect.top - 44
+      const clampedTop = aboveTop < -8 ? coords.bottom - editorRect.top + 8 : aboveTop
+
       setToolbarPos({
-        top: coords.top - editorRect.top - 44,
-        left: Math.max(0, coords.left - editorRect.left),
+        top: clampedTop,
+        left: clampedLeft,
       })
     },
     editorProps: {
@@ -117,17 +195,16 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
         if (!items) return false
         for (const item of items) {
           if (item.type.startsWith('image/')) {
-            event.preventDefault()
             const file = item.getAsFile()
             if (!file) return false
-            const reader = new FileReader()
-            reader.onload = () => {
-              const src = reader.result as string
-              view.dispatch(view.state.tr.replaceSelectionWith(
-                view.state.schema.nodes.image.create({ src })
-              ))
-            }
-            reader.readAsDataURL(file)
+            event.preventDefault()
+            void compressImageFile(file).then((src) => {
+              if (!view.isDestroyed) {
+                view.dispatch(view.state.tr.replaceSelectionWith(
+                  view.state.schema.nodes.image.create({ src })
+                ))
+              }
+            }).catch(() => {})
             return true
           }
         }
@@ -136,71 +213,72 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
       handleDrop: (view, event) => {
         const files = event.dataTransfer?.files
         if (!files || files.length === 0) return false
-        for (const file of files) {
-          if (file.type.startsWith('image/')) {
-            event.preventDefault()
-            const reader = new FileReader()
-            reader.onload = () => {
-              const src = reader.result as string
-              const pos = view.posAtCoords({ left: event.clientX, top: event.clientY })
-              if (pos) {
-                view.dispatch(view.state.tr.insert(
-                  pos.pos,
-                  view.state.schema.nodes.image.create({ src })
-                ))
-              }
-            }
-            reader.readAsDataURL(file)
-            return true
+        const imageFile = Array.from(files).find(f => f.type.startsWith('image/'))
+        if (!imageFile) return false
+
+        event.preventDefault()
+        const coordsPos = view.posAtCoords({ left: event.clientX, top: event.clientY })
+        const fallbackPos = view.state.selection.from
+        const insertPos = coordsPos?.pos ?? fallbackPos
+
+        void compressImageFile(imageFile).then((src) => {
+          if (!view.isDestroyed) {
+            const clampedPos = Math.min(insertPos, view.state.doc.content.size)
+            view.dispatch(view.state.tr.insert(
+              clampedPos,
+              view.state.schema.nodes.image.create({ src })
+            ))
           }
-        }
-        return false
+        }).catch(() => {})
+        return true
       },
     },
   })
 
-  // Hide toolbar when clicking outside
+  // Hide floating toolbar when clicking outside both toolbar and editor container
   useEffect(() => {
     const handleMouseDown = (e: MouseEvent) => {
-      if (toolbarRef.current && !toolbarRef.current.contains(e.target as globalThis.Node)) {
-        // Don't hide if clicking in the editor (selection update will handle it)
-      }
+      const target = e.target as globalThis.Node | null
+      if (!target) return
+      if (toolbarRef.current?.contains(target)) return
+      if (containerRef.current?.contains(target)) return
+      setToolbarPos(null)
     }
     document.addEventListener('mousedown', handleMouseDown)
     return () => document.removeEventListener('mousedown', handleMouseDown)
   }, [])
 
-  // Sync content when tab changes
+  // Sync content when tab/note changes
   useEffect(() => {
     if (editor && editor.getHTML() !== content) {
       editor.commands.setContent(content, { emitUpdate: false })
     }
   }, [content, editor])
 
-  // Update placeholder when tab changes
+  // Update dynamic TipTap v3 Placeholder via WeakMap + meta transaction when tab changes
   useEffect(() => {
-    if (editor) {
-      const placeholder = TAB_PLACEHOLDERS[tabIndex] || 'Start writing...'
-      editor.extensionManager.extensions
-        .filter(ext => ext.name === 'placeholder')
-        .forEach(ext => {
-          (ext.options as { placeholder: string }).placeholder = placeholder
-          editor.view.dispatch(editor.view.state.tr)
-        })
-    }
+    if (!editor) return
+    const nextPlaceholder = TAB_PLACEHOLDERS[tabIndex] || 'Start writing...'
+    editorPlaceholders.set(editor, nextPlaceholder)
+    editor.view.dispatch(editor.state.tr.setMeta('placeholderUpdate', true))
   }, [tabIndex, editor])
+
+  const openLinkModal = useCallback(() => {
+    if (!editor) return
+    const previousUrl = (editor.getAttributes('link').href as string | undefined) || ''
+    setLinkUrl(previousUrl)
+    setHasExistingLink(Boolean(previousUrl) || editor.isActive('link'))
+    setLinkError('')
+    setShowLinkInput(true)
+  }, [editor])
 
   // Cmd+K for links
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault()
-      if (editor) {
-        const previousUrl = editor.getAttributes('link').href
-        setLinkUrl(previousUrl || '')
-        setShowLinkInput(true)
-      }
+      openLinkModal()
     }
-  }, [editor])
+  }, [openLinkModal])
 
   useEffect(() => {
     document.addEventListener('keydown', handleKeyDown)
@@ -209,17 +287,31 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
 
   const applyLink = () => {
     if (!editor) return
-    if (linkUrl === '') {
+    const normalized = normalizeLinkUrl(linkUrl)
+    if (normalized === null) {
+      setLinkError('Please enter a valid http(s) or mailto URL.')
+      return
+    }
+    if (normalized === '') {
       editor.chain().focus().extendMarkRange('link').unsetLink().run()
     } else {
-      editor.chain().focus().extendMarkRange('link').setLink({ href: linkUrl }).run()
+      editor.chain().focus().extendMarkRange('link').setLink({ href: normalized }).run()
     }
     setShowLinkInput(false)
     setLinkUrl('')
+    setLinkError('')
+  }
+
+  const removeLink = () => {
+    if (!editor) return
+    editor.chain().focus().extendMarkRange('link').unsetLink().run()
+    setShowLinkInput(false)
+    setLinkUrl('')
+    setLinkError('')
   }
 
   return (
-    <div style={{ position: 'relative' }}>
+    <div ref={containerRef} style={{ position: 'relative' }}>
       {/* Floating format toolbar */}
       {editor && toolbarPos && !editor.state.selection.empty && (
         <div
@@ -291,11 +383,7 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
           </ToolbarButton>
           <ToolbarButton
             active={editor.isActive('link')}
-            onClick={() => {
-              const previousUrl = editor.getAttributes('link').href
-              setLinkUrl(previousUrl || '')
-              setShowLinkInput(true)
-            }}
+            onClick={openLinkModal}
             title="Link (Cmd+K)"
           >
             &#9741;
@@ -309,12 +397,15 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
         <div className="link-input-overlay" onClick={() => setShowLinkInput(false)}>
           <div className="link-input-modal" onClick={e => e.stopPropagation()}>
             <div style={{ fontSize: '13px', fontWeight: 600, color: 'var(--text-primary)' }}>
-              Insert Link
+              {hasExistingLink ? 'Edit Link' : 'Insert Link'}
             </div>
             <input
               type="url"
               value={linkUrl}
-              onChange={e => setLinkUrl(e.target.value)}
+              onChange={e => {
+                setLinkUrl(e.target.value)
+                if (linkError) setLinkError('')
+              }}
               placeholder="https://example.com"
               autoFocus
               onKeyDown={e => {
@@ -322,7 +413,15 @@ export default function Editor({ content, onChange, tabIndex = 0 }: EditorProps)
                 if (e.key === 'Escape') setShowLinkInput(false)
               }}
             />
+            {linkError && (
+              <div style={{ fontSize: '12px', color: 'var(--tab-coral)' }}>
+                {linkError}
+              </div>
+            )}
             <div className="actions">
+              {hasExistingLink && (
+                <button className="danger" onClick={removeLink}>Remove link</button>
+              )}
               <button onClick={() => setShowLinkInput(false)}>Cancel</button>
               <button className="primary" onClick={applyLink}>Apply</button>
             </div>

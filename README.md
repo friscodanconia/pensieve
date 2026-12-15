@@ -1,73 +1,45 @@
-# React + TypeScript + Vite
+# Pensieve
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A calm writing environment with an AI partner that helps you think deeper — without doing the writing for you.
 
-Currently, two official plugins are available:
+## How Pensieve Works
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Each note has three tabs arranged as a natural workflow:
 
-## React Compiler
+1. **Collect** (`amber`) — Gather articles, notes, quotes, compressed images, and fragments. Paste material to extract and append structured key points non-destructively (with 1-click Undo), or click **Extract & organize**.
+2. **Think** (`sage`) — On-demand structured reflection (`Generate Reflection` / `Refresh`) powered by Claude Sonnet 5.5. Detects when Collect or Write notes change since the last reflection.
+3. **Write** (`coral`) — Distraction-free TipTap rich markdown editor informed by your gathered material.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Click **Assistant** (bottom-right) at any time to converse with Pensieve across your Collect notes, Think reflection, and Write draft.
 
-## Expanding the ESLint configuration
+## Keyboard Shortcuts
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+- `Cmd+1` / `Cmd+2` / `Cmd+3` — Switch between Collect, Think, and Write
+- `Cmd+Shift+F` — Toggle Focus Mode (`Esc` or **Exit Focus** pill to exit)
+- `Cmd+K` — Insert, edit, or remove a link
+- `Cmd+B` / `Cmd+I` — Bold / Italic
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## Local Development
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+```bash
+npm install
+cp .env.example .env   # add ANTHROPIC_API_KEY
+npm run start          # runs local API server (port 3001) + Vite dev server (port 5173)
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+- When Supabase variables are omitted in `.env`, Pensieve runs completely offline via `localStorage` and bypasses auth/paywall gates.
+- AI models default to `claude-sonnet-5-5` (Assistant & Think) and `claude-haiku-5-5` (Collect extraction), overridable via `ANTHROPIC_SONNET_MODEL` and `ANTHROPIC_HAIKU_MODEL`.
+- Local server endpoints (`/api/chat`, `/api/mirror`, `/api/extract`, `/api/save`, `/api/subscription-status`, `/api/health`) match Vercel serverless functions in `api/`.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Scripts
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+- `npm run dev` — Start Vite frontend (`http://localhost:5173`)
+- `npm run server` — Start local Node API server (`http://localhost:3001`)
+- `npm run start` — Start both API server and Vite
+- `npm run build` — Type-check (`tsc -b`) and build production bundle (`vite build`)
+- `npm run lint` — Run ESLint
+- `npm run dev:desktop` / `npm run build:desktop` — Run or bundle the Tauri desktop app
+
+## Desktop App (Tauri)
+
+The Tauri backend in `src-tauri/` reads your Anthropic API key from `~/.pensieve/config.json`, `ANTHROPIC_API_KEY`, or optional build-time `PENSIEVE_BUNDLED_API_KEY` (or `.api_key`), and exposes **Desktop Settings** in the top settings bar to configure your API key and Obsidian vault path (`PENSIEVE_VAULT_PATH`).

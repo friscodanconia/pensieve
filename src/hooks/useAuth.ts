@@ -13,11 +13,10 @@ export interface AuthState {
 
 export function useAuth(): AuthState {
   const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(() => isSupabaseConfigured())
 
   useEffect(() => {
     if (!isSupabaseConfigured()) {
-      setLoading(false)
       return
     }
 
