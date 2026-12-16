@@ -9,6 +9,7 @@ import AuthModal from './components/AuthModal'
 import { useAuth } from './hooks/useAuth'
 import { useSubscription } from './hooks/useSubscription'
 import { useCredits } from './hooks/useCredits'
+import { useDesktopUpdater } from './hooks/useDesktopUpdater'
 import { fetchProjects, migrateLocalProjects } from './lib/db'
 import {
   loadProjects,
@@ -59,6 +60,11 @@ export default function App() {
     if (saved && loaded.find(p => p.id === saved)) return saved
     return loaded[0]?.id || ''
   })
+  const projectsRef = useRef(projects)
+  useEffect(() => {
+    projectsRef.current = projects
+  }, [projects])
+  const updater = useDesktopUpdater(() => saveProjects(projectsRef.current))
   const [focusMode, setFocusMode] = useState(false)
   const [settingsVisible, setSettingsVisible] = useState(false)
   const [assistantVisible, setAssistantVisible] = useState(false)
@@ -567,6 +573,7 @@ export default function App() {
         activeTabLabel={TAB_ROLES[activeTab]?.label || 'Note'}
         onCopyTabMarkdown={handleCopyTabMarkdown}
         onDownloadMarkdown={handleDownloadMarkdown}
+        updater={updater}
         user={auth.user}
         onSignIn={() => setShowAuth(true)}
         onSignOut={() => auth.signOut()}
@@ -1160,6 +1167,72 @@ export default function App() {
           </div>
         </div>
       </div>
+
+      {/* Desktop Update Toast (Tauri only) */}
+      {isTauriApp &&
+        !updater.dismissed &&
+        (updater.status === 'available' || updater.status === 'downloading' || updater.status === 'ready') && (
+        <div
+          className="focus-chrome"
+          style={{
+            position: 'fixed',
+            bottom: focusMode ? '70px' : '24px',
+            left: '24px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            padding: '8px 12px',
+            borderRadius: '12px',
+            background: '#2a2520',
+            color: '#e8ddd0',
+            boxShadow: '0 4px 20px rgba(0,0,0,0.2)',
+            fontFamily: "'Inter', sans-serif",
+            fontSize: '12px',
+            zIndex: 60,
+          }}
+        >
+          <span>
+            {updater.status === 'downloading'
+              ? `Downloading v${updater.availableVersion} (${updater.progress}%)...`
+              : updater.status === 'ready'
+                ? 'Installing & restarting...'
+                : `Pensieve v${updater.availableVersion} is available`}
+          </span>
+          {updater.status === 'available' && (
+            <>
+              <button
+                onClick={() => void updater.installUpdate()}
+                style={{
+                  background: '#e8705a',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '4px 10px',
+                  fontSize: '11px',
+                  fontWeight: 500,
+                  cursor: 'pointer',
+                }}
+              >
+                Update &amp; Restart
+              </button>
+              <button
+                onClick={updater.dismiss}
+                style={{
+                  background: 'none',
+                  color: '#bfb4a6',
+                  border: '1px solid #4a423a',
+                  borderRadius: '6px',
+                  padding: '4px 8px',
+                  fontSize: '11px',
+                  cursor: 'pointer',
+                }}
+              >
+                Later
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Focus Mode Exit Pill */}
       {focusMode && (

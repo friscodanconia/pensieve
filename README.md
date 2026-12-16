@@ -43,3 +43,9 @@ npm run start          # runs local API server (port 3001) + Vite dev server (po
 ## Desktop App (Tauri)
 
 The Tauri backend in `src-tauri/` reads your Anthropic API key from `~/.pensieve/config.json`, `ANTHROPIC_API_KEY`, or optional build-time `PENSIEVE_BUNDLED_API_KEY` (or `.api_key`), and exposes **Desktop Settings** in the top settings bar to configure your API key and Obsidian vault path (`PENSIEVE_VAULT_PATH`).
+
+## macOS Releases & Auto-Updates
+
+- **Installing from GitHub Releases:** Download `*_aarch64.dmg` (Apple Silicon M1/M2/M3/M4) or `*_x64.dmg` (Intel) from the repository's **Releases** page, drag **Pensieve.app** to **Applications**, and on first launch of an unsigned build allow it once via **System Settings → Privacy & Security → Open Anyway** (or `xattr -cr /Applications/Pensieve.app`).
+- **In-app auto-updates:** Once installed, Pensieve checks `releases/latest/download/latest.json` automatically on launch (and on demand inside **Desktop Settings → App Updates**), verifies the Minisign signature, downloads the update, and relaunches cleanly.
+- **Publishing a new release:** Bump `"version"` consistently in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml`, commit to `main`, and push a `vX.Y.Z` tag (or trigger **Release macOS Desktop** via GitHub Actions `workflow_dispatch`).

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { FocusIcon, HelpIcon, UserIcon, EyeIcon, EyeOffIcon, ExportIcon, SettingsIcon } from './Icons'
 import type { User } from '@supabase/supabase-js'
+import type { DesktopUpdaterState } from '../hooks/useDesktopUpdater'
 
 interface DesktopSettingsInfo {
   vaultPath: string
@@ -22,6 +23,7 @@ interface SettingsBarProps {
   activeTabLabel: string
   onCopyTabMarkdown: () => Promise<boolean> | boolean
   onDownloadMarkdown: () => void
+  updater?: DesktopUpdaterState
   user: User | null
   onSignIn: () => void
   onSignOut: () => void
@@ -66,6 +68,7 @@ export default function SettingsBar({
   activeTabLabel,
   onCopyTabMarkdown,
   onDownloadMarkdown,
+  updater,
   user,
   onSignIn,
   onSignOut,
@@ -546,6 +549,81 @@ export default function SettingsBar({
                     color: desktopFeedback.kind === 'ok' ? 'var(--tab-sage)' : 'var(--tab-coral)',
                   }}>
                     {desktopFeedback.text}
+                  </div>
+                )}
+
+                {updater && (
+                  <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '11px', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                        App Updates
+                      </span>
+                      <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: "'IBM Plex Mono', monospace" }}>
+                        v{updater.currentVersion || '0.2.0'}
+                      </span>
+                    </div>
+
+                    {updater.status === 'checking' && (
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Checking for updates...</div>
+                    )}
+                    {updater.status === 'up-to-date' && (
+                      <div style={{ fontSize: '11px', color: 'var(--tab-sage)' }}>You&apos;re up to date.</div>
+                    )}
+                    {updater.status === 'available' && (
+                      <div style={{ fontSize: '11px', color: 'var(--tab-coral)' }}>
+                        Pensieve v{updater.availableVersion} is available.
+                      </div>
+                    )}
+                    {(updater.status === 'downloading' || updater.status === 'ready') && (
+                      <div style={{ fontSize: '11px', color: 'var(--tab-amber)' }}>
+                        {updater.status === 'ready' ? 'Restarting...' : `Downloading update (${updater.progress}%)...`}
+                      </div>
+                    )}
+                    {updater.status === 'error' && updater.error && (
+                      <div style={{ fontSize: '11px', color: 'var(--tab-coral)' }}>{updater.error}</div>
+                    )}
+
+                    {updater.status === 'available' ? (
+                      <button
+                        onClick={() => void updater.installUpdate()}
+                        style={{
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: '6px',
+                          border: 'none',
+                          background: 'var(--tab-coral)',
+                          color: '#fff',
+                          fontSize: '11px',
+                          fontWeight: 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        Install v{updater.availableVersion} &amp; Restart
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void updater.checkForUpdates(true)}
+                        disabled={updater.status === 'checking' || updater.status === 'downloading' || updater.status === 'ready'}
+                        style={{
+                          width: '100%',
+                          padding: '7px 10px',
+                          borderRadius: '6px',
+                          border: '1px solid var(--border-color)',
+                          background: 'none',
+                          color: 'var(--text-secondary)',
+                          fontSize: '11px',
+                          fontWeight: 500,
+                          cursor: updater.status === 'checking' ? 'default' : 'pointer',
+                          opacity: updater.status === 'checking' ? 0.6 : 1,
+                        }}
+                      >
+                        {updater.status === 'downloading' || updater.status === 'ready'
+                          ? `Updating (${updater.progress}%)...`
+                          : updater.status === 'checking'
+                            ? 'Checking...'
+                            : 'Check for updates'}
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
