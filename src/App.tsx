@@ -72,6 +72,8 @@ export default function App() {
     typeof window !== 'undefined' ? window.innerWidth < 1080 : false
   )
   const [titleEditing, setTitleEditing] = useState(false)
+  const [titleDraft, setTitleDraft] = useState('')
+  const editingProjectIdRef = useRef<string | null>(null)
   const [projectListOpen, setProjectListOpen] = useState(false)
   const [noteSearch, setNoteSearch] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
@@ -410,18 +412,39 @@ export default function App() {
     })
   }, [])
 
-  const handleTitleChange = useCallback((newTitle: string) => {
+  const startTitleEditing = useCallback((projectId: string, currentTitle: string) => {
+    editingProjectIdRef.current = projectId
+    setTitleDraft(currentTitle === 'Untitled' ? '' : currentTitle)
+    setTitleEditing(true)
+  }, [])
+
+  const commitTitle = useCallback((draftOverride?: string) => {
+    const targetId = editingProjectIdRef.current
+    editingProjectIdRef.current = null
+    setTitleEditing(false)
+    if (!targetId) return
+
+    const raw = draftOverride !== undefined ? draftOverride : titleDraft
+    const finalTitle = raw.trim() || 'Untitled'
+
     setProjects(prev => {
-      const idx = prev.findIndex(p => p.id === activeProjectId)
+      const idx = prev.findIndex(p => p.id === targetId)
       if (idx === -1) return prev
+      if (prev[idx].title === finalTitle) return prev
       const next = [...prev]
-      const p = { ...next[idx] }
-      p.title = newTitle || 'Untitled'
-      p.updatedAt = Date.now()
-      next[idx] = p
+      next[idx] = {
+        ...next[idx],
+        title: finalTitle,
+        updatedAt: Date.now(),
+      }
       return next
     })
-  }, [activeProjectId])
+  }, [titleDraft])
+
+  const cancelTitleEditing = useCallback(() => {
+    editingProjectIdRef.current = null
+    setTitleEditing(false)
+  }, [])
 
   const closeProjectList = useCallback(() => {
     setProjectListOpen(false)
@@ -430,20 +453,23 @@ export default function App() {
   }, [])
 
   const handleNewProject = useCallback(() => {
+    if (editingProjectIdRef.current) commitTitle()
     const newProj = createNewProject()
     setProjects(prev => [newProj, ...prev])
     setActiveProjectId(newProj.id)
     closeProjectList()
-    setTitleEditing(true)
-  }, [closeProjectList])
+    startTitleEditing(newProj.id, newProj.title)
+  }, [closeProjectList, commitTitle, startTitleEditing])
 
   const handleSwitchProject = useCallback((id: string) => {
+    if (editingProjectIdRef.current) commitTitle()
     setActiveProjectId(id)
     closeProjectList()
-  }, [closeProjectList])
+  }, [closeProjectList, commitTitle])
 
   const handleDeleteProject = useCallback((id: string) => {
     if (projects.length <= 1) return
+    if (editingProjectIdRef.current === id) cancelTitleEditing()
     const idx = projects.findIndex(p => p.id === id)
     setProjects(prev => prev.filter(p => p.id !== id))
     deleteProjectEverywhere(id, auth.user?.id)
@@ -452,7 +478,7 @@ export default function App() {
       const nextProject = projects[idx === 0 ? 1 : idx - 1]
       setActiveProjectId(nextProject.id)
     }
-  }, [projects, activeProjectId, auth.user])
+  }, [projects, activeProjectId, auth.user, cancelTitleEditing])
 
   // Global keyboard shortcuts: Cmd/Ctrl+Shift+F (Focus mode), Esc (exit Focus), Cmd/Ctrl+1/2/3 (tabs)
   useEffect(() => {
@@ -482,6 +508,10 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
+        if (titleEditing) {
+          cancelTitleEditing()
+          return
+        }
         if (projectListOpen) {
           closeProjectList()
           return
@@ -494,7 +524,7 @@ export default function App() {
 
     document.addEventListener('keydown', handleGlobalKeyDown)
     return () => document.removeEventListener('keydown', handleGlobalKeyDown)
-  }, [focusMode, projectListOpen, showAuth, handleTabChange, closeProjectList])
+  }, [focusMode, projectListOpen, showAuth, titleEditing, handleTabChange, closeProjectList, cancelTitleEditing])
 
   const handleCopyTabMarkdown = useCallback(async (): Promise<boolean> => {
     try {
@@ -619,13 +649,25 @@ export default function App() {
           <div className="focus-chrome" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
             {titleEditing ? (
               <input
+                key={project.id}
                 type="text"
-                value={project.title}
-                onChange={e => handleTitleChange(e.target.value)}
-                onBlur={() => setTitleEditing(false)}
-                onKeyDown={e => { if (e.key === 'Enter') setTitleEditing(false) }}
+                className="note-title-input"
+                value={titleDraft}
+                placeholder="Untitled"
+                aria-label="Note title"
+                onChange={e => setTitleDraft(e.target.value)}
+                onBlur={e => commitTitle(e.currentTarget.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitTitle(e.currentTarget.value)
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    cancelTitleEditing()
+                  }
+                }}
                 autoFocus
-                onFocus={e => { if (project.title === 'Untitled') e.target.select() }}
                 style={{
                   flex: 1,
                   minWidth: 0,
@@ -641,21 +683,21 @@ export default function App() {
               />
             ) : (
               <div
-                onClick={() => setTitleEditing(true)}
+                onClick={() => startTitleEditing(project.id, project.title)}
                 style={{
                   flex: 1,
                   minWidth: 0,
                   fontFamily: "'Inter', sans-serif",
                   fontSize: '16px',
                   fontWeight: 500,
-                  color: 'var(--text-primary)',
+                  color: project.title === 'Untitled' ? 'var(--text-secondary)' : 'var(--text-primary)',
                   cursor: 'text',
                   overflow: 'hidden',
                   textOverflow: 'ellipsis',
                   whiteSpace: 'nowrap',
                 }}
               >
-                {project.title}
+                {project.title || 'Untitled'}
               </div>
             )}
 
