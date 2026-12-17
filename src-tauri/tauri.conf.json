@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Pensieve",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "com.soumyosinha.pensieve",
   "build": {
     "frontendDist": "../dist",
@@ -28,6 +28,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -41,6 +42,14 @@
       "entitlements": null,
       "minimumSystemVersion": "10.13",
       "infoPlist": "Info.plist"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDM4NTlDRjQ4ODYyMDgyNjkKUldScGdpQ0dTTTlaT0toSGJQMmhHTUNHeXRFODZSd05nNFhsdTVTVjVqRER3YVhlOU00bkxzYmMK",
+      "endpoints": [
+        "https://github.com/friscodanconia/pensieve/releases/latest/download/latest.json"
+      ]
     }
   }
 }
