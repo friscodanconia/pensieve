@@ -11,6 +11,7 @@ import { useSubscription } from './hooks/useSubscription'
 import { useCredits } from './hooks/useCredits'
 import { useDesktopUpdater } from './hooks/useDesktopUpdater'
 import { fetchProjects, migrateLocalProjects } from './lib/db'
+import { getErrorMessage } from './lib/errors'
 import {
   loadProjects,
   saveProjects,
@@ -262,7 +263,7 @@ export default function App() {
         return next
       })
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Extraction failed. Please try again.'
+      const message = getErrorMessage(err, 'Extraction failed. Please try again.')
       setCollectError({ projectId: targetProjectId, message })
     } finally {
       setCollectProcessingByProject(prev => ({ ...prev, [targetProjectId]: false }))

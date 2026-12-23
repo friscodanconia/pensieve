@@ -162,6 +162,21 @@ fn extract_anthropic_text(data: &serde_json::Value) -> Option<String> {
     }
 }
 
+const MISSING_API_KEY_ERROR: &str = "No Anthropic API key configured. Open Desktop Settings (eye icon -> gear icon) or add it to ~/.pensieve/config.json.";
+
+fn format_anthropic_error(status: reqwest::StatusCode, body: &str) -> String {
+    if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(body) {
+        if let Some(msg) = parsed
+            .get("error")
+            .and_then(|e| e.get("message"))
+            .and_then(|m| m.as_str())
+        {
+            return format!("Anthropic API error ({}): {}", status.as_u16(), msg);
+        }
+    }
+    format!("API error {}: {}", status, body)
+}
+
 fn sanitize_filename(name: &str) -> String {
     name.chars()
         .map(|c| match c {
@@ -362,7 +377,7 @@ async fn chat_with_assistant(
     editor_content: String,
 ) -> Result<String, String> {
     let api_key = read_api_key()
-        .ok_or_else(|| "No Anthropic API key configured. Open Desktop Settings or add it to ~/.pensieve/config.json.".to_string())?;
+        .ok_or_else(|| MISSING_API_KEY_ERROR.to_string())?;
 
     let mut claude_messages: Vec<serde_json::Value> = Vec::new();
 
@@ -406,7 +421,7 @@ async fn chat_with_assistant(
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        return Err(format!("API error {}: {}", status, body));
+        return Err(format_anthropic_error(status, &body));
     }
 
     let data: serde_json::Value = response
@@ -424,7 +439,7 @@ async fn analyze_mirror(
     project_title: String,
 ) -> Result<String, String> {
     let api_key = read_api_key()
-        .ok_or_else(|| "No Anthropic API key configured.".to_string())?;
+        .ok_or_else(|| MISSING_API_KEY_ERROR.to_string())?;
 
     let mut context = format!("Project: {}\n\n", project_title);
     if !sources_content.trim().is_empty() {
@@ -456,7 +471,7 @@ async fn analyze_mirror(
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        return Err(format!("API error {}: {}", status, body));
+        return Err(format_anthropic_error(status, &body));
     }
 
     let data: serde_json::Value = response
@@ -516,7 +531,7 @@ async fn extract_source(
     draft_content: String,
 ) -> Result<String, String> {
     let api_key = read_api_key()
-        .ok_or_else(|| "No Anthropic API key configured.".to_string())?;
+        .ok_or_else(|| MISSING_API_KEY_ERROR.to_string())?;
 
     let mut context = String::new();
     if !draft_content.trim().is_empty() {
@@ -549,7 +564,7 @@ async fn extract_source(
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        return Err(format!("API error {}: {}", status, body));
+        return Err(format_anthropic_error(status, &body));
     }
 
     let data: serde_json::Value = response

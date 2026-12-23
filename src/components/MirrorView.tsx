@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js'
 import type { SubscriptionStatus } from '../hooks/useSubscription'
 import { computeThinkHash } from '../store'
 import PaywallGate from './PaywallGate'
+import { getErrorMessage } from '../lib/errors'
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -247,7 +248,7 @@ export default function MirrorView({
       setStatusByProject(prev => ({ ...prev, [targetProjectId]: 'done' }))
     } catch (err) {
       if (gen !== genByProjectRef.current.get(targetProjectId)) return
-      const message = err instanceof Error ? err.message : 'Reflection failed. Please try again.'
+      const message = getErrorMessage(err, 'Reflection failed. Please try again.')
       setErrorByProject(prev => ({ ...prev, [targetProjectId]: message }))
       setStatusByProject(prev => ({ ...prev, [targetProjectId]: 'error' }))
     }

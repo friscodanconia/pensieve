@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import type { Update } from '@tauri-apps/plugin-updater'
+import { getErrorMessage } from '../lib/errors'
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -78,7 +79,7 @@ export function useDesktopUpdater(onBeforeRelaunch?: () => void): DesktopUpdater
       }
     } catch (err) {
       if (interactive) {
-        setError(err instanceof Error ? err.message : 'Update check failed.')
+        setError(getErrorMessage(err, 'Update check failed.'))
         setStatus('error')
       }
     } finally {
@@ -118,7 +119,7 @@ export function useDesktopUpdater(onBeforeRelaunch?: () => void): DesktopUpdater
       const { relaunch } = await import('@tauri-apps/plugin-process')
       await relaunch()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to install update.')
+      setError(getErrorMessage(err, 'Failed to install update.'))
       setStatus('error')
     } finally {
       installingRef.current = false

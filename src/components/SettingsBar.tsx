@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { FocusIcon, HelpIcon, UserIcon, EyeIcon, EyeOffIcon, ExportIcon, SettingsIcon } from './Icons'
 import type { User } from '@supabase/supabase-js'
 import type { DesktopUpdaterState } from '../hooks/useDesktopUpdater'
+import { getErrorMessage } from '../lib/errors'
 
 interface DesktopSettingsInfo {
   vaultPath: string
@@ -123,7 +124,7 @@ export default function SettingsBar({
     } catch (err) {
       setDesktopFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Failed to load settings',
+        text: getErrorMessage(err, 'Failed to load settings'),
       })
     }
   }
@@ -143,7 +144,7 @@ export default function SettingsBar({
     } catch (err) {
       setDesktopFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Could not save API key',
+        text: getErrorMessage(err, 'Could not save API key'),
       })
     } finally {
       setSavingDesktop(false)
@@ -162,7 +163,7 @@ export default function SettingsBar({
     } catch (err) {
       setDesktopFeedback({
         kind: 'err',
-        text: err instanceof Error ? err.message : 'Could not update vault path',
+        text: getErrorMessage(err, 'Could not update vault path'),
       })
     } finally {
       setSavingDesktop(false)

@@ -4,6 +4,7 @@ import PaywallGate from './PaywallGate'
 import type { User } from '@supabase/supabase-js'
 import type { SubscriptionStatus } from '../hooks/useSubscription'
 import type { ChatMessage } from '../types'
+import { getErrorMessage } from '../lib/errors'
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -329,7 +330,7 @@ export default function AssistantPanel({
 
       onMessagesChange(targetProjectId, [...updatedMessages, { role: 'assistant', content: reply }])
     } catch (err) {
-      const errorMsg = err instanceof Error ? err.message : 'Could not reach Pensieve.'
+      const errorMsg = getErrorMessage(err, 'Could not reach Pensieve.')
       onMessagesChange(targetProjectId, [...updatedMessages, { role: 'assistant', content: errorMsg }])
     } finally {
       setLoadingByProject(prev => ({ ...prev, [targetProjectId]: false }))
