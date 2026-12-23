@@ -1203,7 +1203,7 @@ export default function App() {
             <span>
               {wordCount} {wordCount === 1 ? 'word' : 'words'}
               {wordCount > 0 && ` · ${Math.max(1, Math.ceil(wordCount / 230))} min read`}
-              {!isTauriApp && hasCredits && displayCredits && ` · ${displayCredits}`}
+              {hasCredits && displayCredits && ` · ${displayCredits}`}
             </span>
             <ObsidianSync
               projectId={project.id}
@@ -1326,8 +1326,8 @@ export default function App() {
         onCreditUpdate={updateFromResponse}
       />
 
-      {/* Auth Modal — not needed in native app */}
-      {!isTauriApp && showAuth && (
+      {/* Auth Modal */}
+      {showAuth && (
         <AuthModal
           auth={auth}
           onClose={() => setShowAuth(false)}

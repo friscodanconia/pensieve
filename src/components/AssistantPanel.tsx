@@ -644,17 +644,15 @@ export default function AssistantPanel({
           </div>
         </div>
 
-        {tauri ? chatUI : (
-          <PaywallGate
-            user={user}
-            subscriptionStatus={subscriptionStatus}
-            credits={credits}
-            onSignIn={onSignIn}
-            theme="dark"
-          >
-            {chatUI}
-          </PaywallGate>
-        )}
+        <PaywallGate
+          user={user}
+          subscriptionStatus={subscriptionStatus}
+          credits={credits}
+          onSignIn={onSignIn}
+          theme="dark"
+        >
+          {chatUI}
+        </PaywallGate>
       </div>
     </>
   )

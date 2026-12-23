@@ -632,9 +632,8 @@ export default function SettingsBar({
           </div>
         )}
 
-        {/* User / Auth button — hidden in native app */}
-        {!tauri && (
-          <div ref={userMenuRef} style={{ position: 'relative' }}>
+        {/* User / Auth button */}
+        <div ref={userMenuRef} style={{ position: 'relative' }}>
             <button
               onClick={() => {
                 if (user) {
@@ -717,7 +716,6 @@ export default function SettingsBar({
               </div>
             )}
           </div>
-        )}
 
         <button
           onClick={onToggleVisible}

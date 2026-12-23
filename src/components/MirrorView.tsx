@@ -522,10 +522,6 @@ export default function MirrorView({
     )
   }
 
-  if (isTauri()) {
-    return <>{body}</>
-  }
-
   return (
     <PaywallGate
       user={user}
