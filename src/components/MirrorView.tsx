@@ -4,6 +4,7 @@ import type { SubscriptionStatus } from '../hooks/useSubscription'
 import { computeThinkHash } from '../store'
 import PaywallGate from './PaywallGate'
 import { getErrorMessage } from '../lib/errors'
+import { getApiUrl } from '../lib/api'
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -207,23 +208,28 @@ export default function MirrorView({
     try {
       let result: string
 
-      if (isTauri()) {
+      let accessToken: string | undefined
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      try {
+        const { supabase, isSupabaseConfigured } = await import('../lib/supabase')
+        if (isSupabaseConfigured()) {
+          const { data: { session } } = await supabase.auth.getSession()
+          accessToken = session?.access_token
+          if (accessToken) {
+            headers['Authorization'] = `Bearer ${accessToken}`
+          }
+        }
+      } catch { /* no auth available */ }
+
+      const useBackendApi = !isTauri() || Boolean(accessToken)
+      if (!useBackendApi) {
         result = await tauriInvoke('analyze_mirror', {
           draftContent: targetWrite,
           sourcesContent: targetCollect,
           projectTitle: targetTitle,
         }) as string
       } else {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-        try {
-          const { supabase } = await import('../lib/supabase')
-          const { data: { session } } = await supabase.auth.getSession()
-          if (session?.access_token) {
-            headers['Authorization'] = `Bearer ${session.access_token}`
-          }
-        } catch { /* no auth available */ }
-
-        const response = await fetch('/api/mirror', {
+        const response = await fetch(getApiUrl('/api/mirror'), {
           method: 'POST',
           headers,
           body: JSON.stringify({

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
 import type { User } from '@supabase/supabase-js'
+import { getApiUrl } from '../lib/api'
 
 export type SubscriptionStatus = 'free' | 'active' | 'canceled' | 'loading'
 
@@ -16,7 +17,7 @@ export function useSubscription(user: User | null): SubscriptionStatus {
 
     async function check() {
       try {
-        const response = await fetch('/api/subscription-status', {
+        const response = await fetch(getApiUrl('/api/subscription-status'), {
           headers: {
             Authorization: `Bearer ${(await (await import('../lib/supabase')).supabase.auth.getSession()).data.session?.access_token}`,
           },

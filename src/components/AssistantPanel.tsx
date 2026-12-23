@@ -5,6 +5,7 @@ import type { User } from '@supabase/supabase-js'
 import type { SubscriptionStatus } from '../hooks/useSubscription'
 import type { ChatMessage } from '../types'
 import { getErrorMessage } from '../lib/errors'
+import { getApiUrl } from '../lib/api'
 
 function isTauri(): boolean {
   return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
@@ -297,22 +298,27 @@ export default function AssistantPanel({
     try {
       let reply: string
 
-      if (tauri) {
+      let accessToken: string | undefined
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      try {
+        const { supabase, isSupabaseConfigured } = await import('../lib/supabase')
+        if (isSupabaseConfigured()) {
+          const { data: { session } } = await supabase.auth.getSession()
+          accessToken = session?.access_token
+          if (accessToken) {
+            headers['Authorization'] = `Bearer ${accessToken}`
+          }
+        }
+      } catch { /* no auth available */ }
+
+      const useBackendApi = !tauri || Boolean(accessToken)
+      if (!useBackendApi) {
         reply = await tauriInvoke('chat_with_assistant', {
           messages: updatedMessages,
           editorContent,
         }) as string
       } else {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-        if (user) {
-          const { supabase } = await import('../lib/supabase')
-          const { data: { session } } = await supabase.auth.getSession()
-          if (session?.access_token) {
-            headers['Authorization'] = `Bearer ${session.access_token}`
-          }
-        }
-
-        const response = await fetch('/api/chat', {
+        const response = await fetch(getApiUrl('/api/chat'), {
           method: 'POST',
           headers,
           body: JSON.stringify({ messages: updatedMessages, editorContent }),
@@ -335,7 +341,7 @@ export default function AssistantPanel({
     } finally {
       setLoadingByProject(prev => ({ ...prev, [targetProjectId]: false }))
     }
-  }, [projectId, loadingByProject, messages, onMessagesChange, tauri, editorContent, user, onCreditUpdate])
+  }, [projectId, loadingByProject, messages, onMessagesChange, tauri, editorContent, onCreditUpdate])
 
   const handleSend = () => {
     void sendMessage(input)

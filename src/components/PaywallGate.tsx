@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import type { SubscriptionStatus } from '../hooks/useSubscription'
 import { isSupabaseConfigured } from '../lib/supabase'
+import { getApiUrl } from '../lib/api'
 
 interface PaywallGateProps {
   user: User | null
@@ -91,7 +92,7 @@ export default function PaywallGate({
       const { supabase } = await import('../lib/supabase')
       const { data: { session } } = await supabase.auth.getSession()
 
-      const response = await fetch('/api/create-checkout', {
+      const response = await fetch(getApiUrl('/api/create-checkout'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

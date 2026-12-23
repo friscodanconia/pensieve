@@ -12,6 +12,7 @@ import { useCredits } from './hooks/useCredits'
 import { useDesktopUpdater } from './hooks/useDesktopUpdater'
 import { fetchProjects, migrateLocalProjects } from './lib/db'
 import { getErrorMessage } from './lib/errors'
+import { getApiUrl } from './lib/api'
 import {
   loadProjects,
   saveProjects,
@@ -202,7 +203,21 @@ export default function App() {
 
     try {
       let result: string
-      if (isTauriApp) {
+      let accessToken: string | undefined
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+      try {
+        const { supabase, isSupabaseConfigured } = await import('./lib/supabase')
+        if (isSupabaseConfigured()) {
+          const { data: { session } } = await supabase.auth.getSession()
+          accessToken = session?.access_token
+          if (accessToken) {
+            headers['Authorization'] = `Bearer ${accessToken}`
+          }
+        }
+      } catch { /* no auth available */ }
+
+      const useBackendApi = !isTauriApp || Boolean(accessToken)
+      if (!useBackendApi) {
         const { invoke } = await import('@tauri-apps/api/core')
         result = await invoke('extract_source', {
           newContent,
@@ -210,16 +225,7 @@ export default function App() {
           draftContent: currentWriteMd,
         }) as string
       } else {
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-        try {
-          const { supabase } = await import('./lib/supabase')
-          const { data: { session } } = await supabase.auth.getSession()
-          if (session?.access_token) {
-            headers['Authorization'] = `Bearer ${session.access_token}`
-          }
-        } catch { /* no auth available */ }
-
-        const response = await fetch('/api/extract', {
+        const response = await fetch(getApiUrl('/api/extract'), {
           method: 'POST',
           headers,
           body: JSON.stringify({

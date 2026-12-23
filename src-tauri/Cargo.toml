@@ -1,6 +1,6 @@
 [package]
 name = "pensieve"
-version = "0.2.2"
+version = "0.2.3"
 description = "A writing app that syncs to your Obsidian vault"
 authors = ["Soumyo Sinha"]
 license = ""
